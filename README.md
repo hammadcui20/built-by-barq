@@ -4,7 +4,9 @@ A one-page portfolio of what Barq Dev has designed, built and shipped. It's for 
 It's a single static `index.html` with no build step. All product data is in the `PRODUCTS` array near the bottom of the file.
 
 ```
-index.html             the whole site
+index.html             the whole site (page styles and the PRODUCTS data live here)
+tokens.css             design tokens: colours, type scale, spacing (light and night via light-dark())
+base.css               base rules shared by the page
 assets/barq-logo.svg   Barq wordmark from barq.dev (text follows the theme, bolt stays #FF6500)
 assets/favicon-*.ico   barq.dev's favicons (dark one for light browsers, light one for dark)
 CNAME                  built.barq.dev, which tells GitHub Pages the custom domain
