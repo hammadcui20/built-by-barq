@@ -1,0 +1,17 @@
+{
+  "name": "agentflow",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Agents that do back-office work and stop for a person before anything leaves the building.",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning server.mjs",
+    "test": "node --disable-warning=ExperimentalWarning --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.25.0"
+  }
+}
