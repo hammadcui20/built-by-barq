@@ -4,6 +4,11 @@ const NYC = 'https://data.cityofnewyork.us/resource/';
 const json = async (u) => { const r = await fetch(u, { signal: AbortSignal.timeout(15000) }); if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); };
 const utc = (t) => new Date(t.replace(' ', 'T') + ':00Z');
 
+/** The city publishes New York time without saying so. Read it as that, wherever the viewer is. */
+export function newYork(text) {
+  const guess = new Date(text.slice(0, 19) + 'Z'), p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric' }).formatToParts(guess).map((x) => [x.type, +x.value]));
+  return new Date(2 * guess - Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second));
+}
 export function startLive(city, onChange) {
   const { lat, lon, mx, my } = city.origin, { nx, nz, cell, x0, z0 } = city.grid;
   const xz = (la, lo) => ({ x: (lo - lon) * mx, z: -(la - lat) * my }), inside = (p) => p.x > x0 && p.z > z0 && p.x < x0 + (nx - 1) * cell && p.z < z0 + (nz - 1) * cell;
@@ -36,10 +41,10 @@ export function startLive(city, onChange) {
     for (const r of rows) {
       if (seen.has(r.link_id)) continue;
       const pts = (r.link_points || '').split(' ').map((p) => p.split(',').map(Number)).filter((p) => p.length === 2 && Math.abs(p[0] - lat) < 0.2 && Math.abs(p[1] - lon) < 0.2).map((p) => xz(...p)).filter(inside);
-      if (pts.length) seen.set(r.link_id, { id: r.link_id, n: r.link_name.replace(/\s+/g, ' '), kmh: Math.round(+r.speed * 1.609), ...pts[pts.length >> 1], at: r.data_as_of });
+      if (pts.length) seen.set(r.link_id, { id: r.link_id, n: r.link_name.replace(/\s+/g, ' '), kmh: Math.round(+r.speed * 1.609), ...pts[pts.length >> 1], at: newYork(r.data_as_of).toISOString() });
     }
     if (!rows.length) throw new Error('no rows');
-    return { value: [...seen.values()], at: new Date(rows[0].data_as_of) };
+    return { value: [...seen.values()].sort((a, b) => String(a.id).localeCompare(String(b.id))), at: newYork(rows[0].data_as_of) };
   });
   return feeds;
 }

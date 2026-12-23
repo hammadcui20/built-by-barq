@@ -1,6 +1,7 @@
 // The model behind every number on screen. Pure functions: no DOM, no three.js, tested in test/sim.test.mjs.
 export const IMPASSABLE = 0.3;     // metres of water that closes a street to cars
 export const HYDRANT_REACH = 150;  // metres of hose we assume from a hydrant
+export const ON_FOOT = 1.5;        // metres a second, a crew carrying hose into a block closed to vehicles
 export const CORDON = 50;          // metres cleared around a building fire
 const MINOR = new Set(['primary', 'secondary', 'tertiary', 'residential', 'unclassified', 'living_street']);
 
@@ -70,11 +71,11 @@ export function flood(m, level) {
 }
 
 /** Fire-engine travel time in seconds to every building, from the closest station, avoiding `blocked` segments. */
-export function respond(m, blocked, stationsOut = new Set()) {
+export function respond(m, blocked, stationsOut = new Set(), closed = new Set()) {
   const { city, adj, at } = m, N = city.nodes.length, time = new Float64Array(N).fill(Infinity), from = new Int32Array(N).fill(-1), via = new Int32Array(N).fill(-1), src = new Int32Array(N).fill(-1);
-  const cost = (i) => city.segs[i].l / (city.segs[i].v / 3.6), open = new Set();
+  const cost = (i) => city.segs[i].l / (city.segs[i].v / 3.6), open = new Set(), foot = new Set();
   at.fire.forEach((f, k) => {
-    if (stationsOut.has(k) || f.seg < 0 || blocked.has(f.seg)) return;
+    if (stationsOut.has(k) || f.seg < 0 || (blocked.has(f.seg) && !closed.has(f.seg))) return; // a crew can still drive out of its own closed block
     const s = city.segs[f.seg], c = cost(f.seg);
     for (const [n, t] of [[s.a, f.t * c], [s.b, (1 - f.t) * c]]) if (t < time[n]) { time[n] = t; src[n] = k; via[n] = f.seg; open.add(n); }
   });
@@ -83,19 +84,21 @@ export function respond(m, blocked, stationsOut = new Set()) {
     open.delete(u);
     for (const [v, i] of adj[u]) { if (blocked.has(i)) continue; const t = time[u] + cost(i); if (t < time[v]) { time[v] = t; from[v] = u; via[v] = i; src[v] = src[u]; open.add(v); } }
   }
+  // Corners that only closed blocks lead to: the crew leaves the engine and walks the rest.
+  for (let grew = closed.size > 0; grew;) { grew = false; for (const i of closed) { const g = city.segs[i], w = g.l / ON_FOOT; for (const [u, v] of [[g.a, g.b], [g.b, g.a]]) if (time[u] + w < time[v] - 1e-9 && (time[v] === Infinity || foot.has(v))) { time[v] = time[u] + w; from[v] = u; via[v] = i; src[v] = src[u]; foot.add(v); grew = true; } } }
   const secs = at.b.map((b) => {
-    if (b.seg < 0 || blocked.has(b.seg)) return Infinity;
-    const s = city.segs[b.seg], c = cost(b.seg); let best = Math.min(time[s.a] + b.t * c, time[s.b] + (1 - b.t) * c);
+    if (b.seg < 0 || (blocked.has(b.seg) && !closed.has(b.seg))) return Infinity;
+    const s = city.segs[b.seg], c = closed.has(b.seg) ? s.l / ON_FOOT : cost(b.seg); let best = Math.min(time[s.a] + b.t * c, time[s.b] + (1 - b.t) * c);
     at.fire.forEach((f, k) => { if (f.seg === b.seg && !stationsOut.has(k)) best = Math.min(best, Math.abs(f.t - b.t) * c); });
     return best;
   });
-  return { time, from, via, src, secs };
+  return { time, from, via, src, secs, closed };
 }
 
 /** The street segments from the station to building `bi`, and which station answers. */
 export function routeTo(m, r, bi) {
   const b = m.at.b[bi]; if (!Number.isFinite(r.secs[bi])) return null;
-  const s = m.city.segs[b.seg], c = s.l / (s.v / 3.6);
+  const s = m.city.segs[b.seg], c = r.closed.has(b.seg) ? s.l / ON_FOOT : s.l / (s.v / 3.6);
   const same = m.at.fire.findIndex((f) => f.seg === b.seg && Math.abs(Math.abs(f.t - b.t) * c - r.secs[bi]) < 1e-6);
   if (same >= 0) return { station: same, segs: [b.seg] };
   let n = r.time[s.a] + b.t * c <= r.time[s.b] + (1 - b.t) * c ? s.a : s.b; const station = r.src[n], segs = [b.seg];
@@ -126,7 +129,7 @@ export function impact(m, sc) {
   const down = new Set(sc.down); subDepth.forEach((d, i) => { if (d > 0) down.add(i); });
   const noPower = m.feeder.map((f) => down.has(f));
   const stationsOut = new Set(city.assets.fire.map((o, i) => point(o) >= IMPASSABLE ? i : -1).filter((i) => i >= 0));
-  const r = blocked.size || stationsOut.size ? respond(m, blocked, stationsOut) : m.base;
+  const r = blocked.size || stationsOut.size ? respond(m, blocked, stationsOut, new Set([...sc.closed].filter((i) => segDepth[i] < IMPASSABLE))) : m.base;
   const reachable = m.base.secs.map((t, i) => Number.isFinite(t) && !Number.isFinite(r.secs[i]));
   const slower = r.secs.map((t, i) => Number.isFinite(t) && Number.isFinite(m.base.secs[i]) ? t - m.base.secs[i] : 0);
   let fire = null;

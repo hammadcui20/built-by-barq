@@ -24,7 +24,7 @@
   --city-land: oklch(24% 0.014 235); --city-park: oklch(27% 0.022 175); --city-sea: oklch(19% 0.03 240); --city-street: oklch(33% 0.014 235); --city-plinth: oklch(17% 0.014 235);
   --city-build: oklch(62% 0.022 232); --city-build-hi: oklch(80% 0.02 220);
   --wet-1: oklch(76% 0.09 225); --wet-2: oklch(66% 0.12 238); --wet-3: oklch(54% 0.14 250); --city-flood: oklch(52% 0.1 235);
-  --cut: oklch(79% 0.14 72); --nowater: oklch(70% 0.13 42); --nopower: oklch(30% 0.02 280); --main: oklch(70% 0.08 210); --asset: oklch(88% 0.02 220);
+  --cut: oklch(79% 0.14 72); --nowater: oklch(70% 0.13 42); --nopower: oklch(64% 0.15 305); --unknown: oklch(30% 0.02 280); --main: oklch(70% 0.08 210); --asset: oklch(88% 0.02 220);
   --ramp-1: oklch(42% 0.05 245); --ramp-2: oklch(54% 0.07 225); --ramp-3: oklch(68% 0.08 205); --ramp-4: oklch(82% 0.08 190); --ramp-5: oklch(94% 0.05 175);
   --color-warn: oklch(79% 0.14 72);
 }

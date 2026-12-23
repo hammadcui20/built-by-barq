@@ -10,7 +10,7 @@ export function token(name) {
 
 export function createScene(canvas, m, { onPick, onHover, onMove }) {
   const { city, terrain, nx, nz, cell, x0, z0 } = m;
-  const C = Object.fromEntries(['paper', 'accent'].map((k) => [k, token('--color-' + k)]).concat(['city-land', 'city-park', 'city-sea', 'city-street', 'city-plinth', 'city-build', 'city-build-hi', 'city-flood', 'wet-1', 'wet-2', 'wet-3', 'cut', 'nowater', 'nopower', 'main', 'asset', 'ramp-1', 'ramp-2', 'ramp-3', 'ramp-4', 'ramp-5'].map((k) => [k, token('--' + k)])));
+  const C = Object.fromEntries(['paper', 'accent'].map((k) => [k, token('--color-' + k)]).concat(['city-land', 'city-park', 'city-sea', 'city-street', 'city-plinth', 'city-build', 'city-build-hi', 'city-flood', 'wet-1', 'wet-2', 'wet-3', 'cut', 'nowater', 'nopower', 'unknown', 'main', 'asset', 'ramp-1', 'ramp-2', 'ramp-3', 'ramp-4', 'ramp-5'].map((k) => [k, token('--' + k)])));
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2)); renderer.setClearColor(C.paper);
   renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap; renderer.shadowMap.autoUpdate = false; renderer.shadowMap.needsUpdate = true;
@@ -103,6 +103,14 @@ export function createScene(canvas, m, { onPick, onHover, onMove }) {
   const sMesh = new THREE.Mesh(street.g, new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })); sMesh.receiveShadow = true; scene.add(sMesh);
   const mMesh = new THREE.Mesh(main.g, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 })); mMesh.visible = false; mMesh.renderOrder = 3; scene.add(mMesh);
 
+  // ---- what an event did to the streets, drawn over the buildings so it is never hidden behind them
+  const oMesh = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, depthTest: false, transparent: true, opacity: 0.85 })); oMesh.renderOrder = 8; oMesh.frustumCulled = false; oMesh.visible = false; scene.add(oMesh);
+  function overlay(list) {
+    const src = street.g.attributes.position.array, pos = [], col = [];
+    for (const [i, c] of list) { const [s, n] = street.ranges[i]; for (let v = s; v < s + n; v++) { pos.push(src[v * 3], src[v * 3 + 1] + 1, src[v * 3 + 2]); col.push(c.r, c.g, c.b); } }
+    oMesh.visible = pos.length > 0; if (!pos.length) return; oMesh.geometry.dispose(); const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); oMesh.geometry = g;
+  }
+
   // ---- point assets: screen-sized discs
   const disc = (() => { const c = document.createElement('canvas'); c.width = c.height = 64; const x = c.getContext('2d'); x.fillStyle = 'white'; x.beginPath(); x.arc(32, 32, 29, 0, 7); x.fill(); return new THREE.CanvasTexture(c); })();
   const layers = {};
@@ -146,7 +154,7 @@ export function createScene(canvas, m, { onPick, onHover, onMove }) {
   }
   controls.addEventListener('change', draw);
   function go(p, q, ms = 700) { fly = { p0: camera.position.clone(), p1: new THREE.Vector3(...p), q0: controls.target.clone(), q1: new THREE.Vector3(...q), ms: still.matches ? 1 : ms }; draw(); }
-  function focus(x, y, z, size = 80) { const d = camera.position.clone().sub(controls.target).setY(0).normalize(), k = Math.max(260, size * 3.2); go([x + d.x * k, y + k * 0.75, z + d.z * k], [x, y, z]); }
+  function focus(x, y, z, size = 80) { const d = camera.position.clone().sub(controls.target).setY(0).normalize(), k = Math.max(260, size * 3.2); go([x + d.x * k * 0.8, y + k * 1.05, z + d.z * k * 0.8], [x, y, z]); }
   function zoom(f) { const o = camera.position.clone().sub(controls.target).multiplyScalar(f); const l = o.length(); if (l > controls.maxDistance || l < controls.minDistance) return; const p = controls.target.clone().add(o); go(p.toArray(), controls.target.toArray(), 260); }
   function resize() { const w = canvas.parentElement.clientWidth, h = canvas.parentElement.clientHeight; if (!w || !h) return; renderer.setSize(w, h, false); camera.aspect = w / h; camera.fov = w < h ? 52 : 38; camera.updateProjectionMatrix(); draw(); }
   new ResizeObserver(resize).observe(canvas.parentElement); resize();
@@ -157,7 +165,7 @@ export function createScene(canvas, m, { onPick, onHover, onMove }) {
   };
   const screen = (p) => { v3.set(...p).project(camera); const r = canvas.getBoundingClientRect(); return { x: (v3.x + 1) / 2 * r.width, y: (1 - v3.y) / 2 * r.height, on: v3.z < 1 && Math.abs(v3.x) < 1.02 && Math.abs(v3.y) < 1.02 }; };
   setWater(0, null);
-  return { C, THREE, plain, draw, setWater, focus, zoom, home: () => go(HOME.p, HOME.t), place, screen, layers, points, tintPoint, height,
+  return { C, THREE, plain, draw, overlay, setWater, focus, zoom, home: () => go(HOME.p, HOME.t), place, screen, layers, points, tintPoint, height,
     paintBuilding: (i, c) => paint(bGeo, bRange[i], c), paintStreet: (i, c) => { if (street.ranges[i][1]) paint(street.g, street.ranges[i], c); }, paintMain: (i, c) => { if (main.ranges[i][1]) paint(main.g, main.ranges[i], c); },
     show: { buildings: (v) => { bMesh.visible = v; renderer.shadowMap.needsUpdate = true; }, streets: (v) => { sMesh.visible = v; }, mains: (v) => { mMesh.visible = v; } } };
 }

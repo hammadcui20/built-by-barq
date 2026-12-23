@@ -1,6 +1,6 @@
-import { prepare, impact, emptyScenario, isQuiet, IMPASSABLE, HYDRANT_REACH, CORDON } from './sim.js';
+import { prepare, impact, emptyScenario, isQuiet, IMPASSABLE, HYDRANT_REACH, CORDON, ON_FOOT } from './sim.js';
 import { startLive } from './live.js';
-import { buildIndex, search, parse, between } from './command.js';
+import { buildIndex, search, parse, between, TOP } from './command.js';
 
 const $ = (id) => document.getElementById(id), esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const num = (n, d = 0) => n.toLocaleString('en', { minimumFractionDigits: d, maximumFractionDigits: d }), plural = (n, a, b = a + 's') => `${num(n)} ${n === 1 ? a : b}`;
@@ -30,16 +30,20 @@ try {
 const KIND = { building: 'Building', street: 'Street', hydrant: 'Hydrant', basin: 'Catch basin', subway: 'Subway entrance', substation: 'Substation', fire: 'Fire station', hospital: 'Hospital', police: 'Police', school: 'School', bikes: 'Bike dock', traffic: 'Traffic sensor' };
 const items = (k) => k === 'building' ? city.buildings : k === 'street' ? city.segs : k === 'bikes' || k === 'traffic' ? live[k]?.value || [] : city.assets[k];
 const blockOf = (s) => s.f && s.t && s.f !== s.t ? `${s.f} to ${s.t}` : s.f || s.t ? `at ${s.f || s.t}` : null;
+// Several buildings can share one address, so those are numbered.
+const bName = (() => { const base = city.buildings.map((b) => b.n || b.a || `Building ${b.id.slice(1)}`), of = new Map(), at = new Map(); base.forEach((n) => of.set(n, (of.get(n) || 0) + 1)); return base.map((n) => { if (of.get(n) === 1) return n; at.set(n, (at.get(n) || 0) + 1); return `${n} (${at.get(n)} of ${of.get(n)})`; }); })();
+const streetBy = (o) => { let best = '', d = 1e9; for (const s of city.segs) if (s.n) for (let k = 0; k < s.p.length; k += 2) { const e = Math.hypot(s.p[k] - o.x, s.p[k + 1] - o.z); if (e < d) { d = e; best = s.n; } } return best; };
+for (const o of city.assets.substation) if (/^substation$/i.test(o.n)) o.n = `Substation near ${streetBy(o)}`;
 function name(k, i) {
   const o = items(k)?.[i]; if (!o) return 'Unknown';
-  if (k === 'building') return o.n || o.a || `Building ${o.id.slice(1)}`;
+  if (k === 'building') return bName[i];
   if (k === 'street') return o.n || (o.k === 'motorway' || o.k === 'trunk' ? 'Unnamed highway ramp' : 'Unnamed street');
   return o.n;
 }
 const live = {}, index = buildIndex(city, name);
 
 // ---- state
-let sel = null, sc = emptyScenario(), imp = impact(m, sc), colour = 'plain', stormAt = null, timer = null;
+let lens = null, sel = null, sc = emptyScenario(), imp = impact(m, sc), colour = 'plain', stormAt = null, timer = null;
 const LAYERS = [['buildings', 'Buildings', city.buildings.length, 1], ['streets', 'Streets', city.segs.length, 1], ['mains', 'Water mains', 'modelled', 0], ['hydrant', 'Hydrants', city.assets.hydrant.length, 0], ['basin', 'Catch basins', city.assets.basin.length, 0], ['subway', 'Subway entrances', city.assets.subway.length, 0], ['services', 'Fire, police, health, schools', ['fire', 'police', 'hospital', 'school'].reduce((n, k) => n + city.assets[k].length, 0), 1], ['substation', 'Substations', city.assets.substation.length, 1], ['bikes', 'Bike docks', 'live', 0], ['traffic', 'Traffic sensors', 'feed', 0]];
 const on = Object.fromEntries(LAYERS.map((l) => [l[0], !!l[3]]));
 function setLayer(k, v) {
@@ -56,38 +60,49 @@ const times = m.base.secs.filter(Number.isFinite).sort((a, b) => a - b), slow = 
 const feeders = [...new Set(m.feeder)];
 const MODES = {
   plain: { c: (i) => view.plain[i], k: [] },
-  year: { c: (i) => { const y = city.buildings[i].y; return y ? ramp((y - 1880) / 140) : C.nopower; }, k: [['ramp-1', 'Before 1900'], ['ramp-3', 'Around 1950'], ['ramp-5', 'Since 2010'], ['nopower', 'Not recorded']] },
+  year: { c: (i) => { const y = city.buildings[i].y; return y ? ramp((y - 1880) / 140) : C.unknown; }, k: [['ramp-1', 'Before 1900'], ['ramp-3', 'Around 1950'], ['ramp-5', 'Since 2010'], ['unknown', 'Not recorded']] },
   wet: { c: (i) => { const w = m.wetAt[i]; return w < 2 ? C['wet-3'] : w < 3 ? C['wet-2'] : w < sandy.peak.v ? C['wet-1'] : view.plain[i]; }, k: [['wet-3', 'Under 2 m'], ['wet-2', '2 to 3 m'], ['wet-1', `3 to ${sandy.peak.v.toFixed(2)} m, the Sandy peak`], ['city-build', 'Dry at the Sandy peak']] },
   fire: { c: (i) => Number.isFinite(imp.secs[i]) ? ramp(1 - imp.secs[i] / slow) : C.cut, k: [['ramp-5', 'Closest'], ['ramp-1', `${clock(slow)} or more`], ['cut', 'No route']] },
   power: { c: (i) => ramp(feeders.indexOf(m.feeder[i]) / Math.max(1, feeders.length - 1)), k: feeders.map((f, i) => [['ramp-1', 'ramp-3', 'ramp-5'][Math.round(i * 2 / Math.max(1, feeders.length - 1))], city.assets.substation[f].n]) },
 };
 function paint() {
-  const quiet = isQuiet(sc), cordon = new Set(imp.fire?.cordon), route = new Set(imp.fire?.route?.segs);
+  const quiet = isQuiet(sc), only = {}; if (!quiet && lens !== null) for (const [k, i] of LOSS[lens][1]()) (only[k] ??= new Set()).add(i);
+  const cordon = new Set(imp.fire?.cordon), route = new Set(imp.fire?.route?.segs);
   city.buildings.forEach((_, i) => {
     let c = MODES[colour].c(i);
-    if (!quiet) c = imp.fire?.building === i ? C.nowater : imp.depth[i] > 0 ? wetColour(imp.depth[i]) : imp.cutOff[i] || cordon.has(i) ? C.cut : imp.noWater[i] ? C.nowater : imp.noPower[i] ? C.nopower : c;
+    if (!quiet && lens !== null) c = only.building?.has(i) ? C[LOSS[lens][2]] : view.plain[i];
+    else if (!quiet) c = imp.fire?.building === i ? C.nowater : imp.depth[i] > 0 ? wetColour(imp.depth[i]) : imp.cutOff[i] || cordon.has(i) ? C.cut : imp.noWater[i] ? C.nowater : imp.noPower[i] ? C.nopower : c;
     if (sel?.kind === 'building' && sel.i === i && sc.fire !== i) c = C.accent; view.paintBuilding(i, c);
   });
   city.segs.forEach((s, i) => {
     view.paintStreet(i, sel?.kind === 'street' && sel.i === i ? C.accent : route.has(i) ? C.accent : sc.closed.has(i) ? C.cut : imp.segDepth[i] >= IMPASSABLE ? C['wet-2'] : C['city-street']);
-    view.paintMain(i, sc.burst.has(i) ? C.nowater : imp.dry.has(i) ? C.nopower : C.main);
+    view.paintMain(i, sc.burst.has(i) ? C.nowater : imp.dry.has(i) ? C.nowater : C.main);
   });
+  view.overlay([...[...route].filter((i) => !sc.closed.has(i)).map((i) => [i, C.accent]), ...[...sc.closed].map((i) => [i, C.cut]), ...[...sc.burst].map((i) => [i, C.nowater]), ...(sel?.kind === 'street' ? [[sel.i, C.accent]] : [])]);
   const down = { hydrant: (i) => imp.hydrantOut[i] ? C.nowater : imp.hydrantWet[i] ? C['wet-2'] : null, subway: (i) => imp.subwayWet[i] ? C['wet-2'] : null, substation: (i) => imp.down.has(i) ? C.cut : null, fire: (i) => imp.stationsOut.has(i) ? C['wet-2'] : null };
   for (const k in view.layers) view.layers[k].list.forEach((_, i) => view.tintPoint(k, i, sel?.kind === k && sel.i === i ? C.accent : down[k]?.(i) || (k === 'hydrant' && imp.fire?.hydrants.includes(i) ? C.accent : C.asset)));
 }
 function legend() {
+  if (!isQuiet(sc) && lens !== null) { $('legend').innerHTML = `<p class="note">The map shows one loss.</p><ul><li><span class="key" style="--key:var(--${LOSS[lens][2]})"></span>${LOSS[lens][0]}</li></ul><button type="button" class="text" id="unlens">Show every loss</button>`; $('unlens').onclick = () => { setLens(null); $('t-impact').focus(); }; return; }
   const any = (a) => a.some(Boolean), wetIn = (a, b) => imp.depth.some((d) => d > a && d <= b), cord = imp.fire?.cordon.length, fire = sc.fire !== null;
-  const rows = isQuiet(sc) ? MODES[colour].k : [[wetIn(0, 0.5), 'wet-1', 'Water under 0.5 m'], [wetIn(0.5, 1.2), 'wet-2', 'Water 0.5 to 1.2 m'], [wetIn(1.2, 99), 'wet-3', 'Water over 1.2 m'], [any(imp.cutOff) || cord || sc.closed.size, 'cut', [cord && 'Inside the cordon', any(imp.cutOff) && 'cut off from fire crews', sc.closed.size && 'closed street'].filter(Boolean).join(', ').replace(/^./, (c) => c.toUpperCase())], [fire || any(imp.noWater) || sc.burst.size, 'nowater', [fire && 'On fire', (any(imp.noWater) || sc.burst.size) && 'no mains water'].filter(Boolean).join(', ').replace(/^./, (c) => c.toUpperCase())], [any(imp.noPower), 'nopower', 'No power'], [imp.fire?.route, 'color-accent', 'Crew route and working hydrants']].filter((r) => r[0]).map((r) => r.slice(1));
+  const rows = isQuiet(sc) ? MODES[colour].k : [[wetIn(0, 0.5), 'wet-1', 'Water under 0.5 m'], [wetIn(0.5, 1.2), 'wet-2', 'Water 0.5 to 1.2 m'], [wetIn(1.2, 99), 'wet-3', 'Water over 1.2 m'], [any(imp.cutOff) || cord || sc.closed.size, 'cut', [cord && 'Inside the cordon', any(imp.cutOff) && (any(imp.depth) ? 'cut off, not flooded' : 'cut off from fire crews'), sc.closed.size && 'closed street'].filter(Boolean).join(', ').replace(/^./, (c) => c.toUpperCase())], [fire || any(imp.noWater) || sc.burst.size, 'nowater', [fire && 'On fire', (any(imp.noWater) || sc.burst.size) && 'no mains water'].filter(Boolean).join(', ').replace(/^./, (c) => c.toUpperCase())], [any(imp.noPower), 'nopower', any(imp.depth) ? 'No power, not flooded or cut off' : 'No power'], [imp.fire?.route, 'color-accent', 'Crew route and working hydrants']].filter((r) => r[0]).map((r) => r.slice(1)).concat(colour === 'plain' ? [] : MODES[colour].k);
   $('legend').innerHTML = rows.length ? `<ul>${rows.map(([k, t]) => `<li><span class="key" style="--key:var(--${k})"></span>${esc(t)}</li>`).join('')}</ul>` : '';
 }
 
 // ---- the scenario
 const tideNow = () => live.tide?.value?.level ?? 0;
 function change(fn, tab) { fn?.(); recompute(); if (tab) openTab(tab); }
+let beat = 0, said = '';
+function setLens(i) { lens = i; paint(); legend(); impactPane(); view.draw(); }
+/** Redraws a pane without losing the keyboard's place, the scroll or half-written text. */
+function keep(p, draw) { const f = p.contains(document.activeElement) ? document.activeElement : null, key = f && (f.id ? `#${f.id}` : ['go', 'ev', 'act', 'more', 'loss'].filter((k) => f.dataset[k] ?? f.parentElement?.dataset[k]).map((k) => f.dataset[k] !== undefined ? `[data-${k}="${f.dataset[k]}"]` : `[data-${k}="${f.parentElement.dataset[k]}"] > summary`)[0]), y = $('panel').scrollTop, caret = f?.selectionStart; draw(); $('panel').scrollTop = y; if (!f) return; const n = (key && p.querySelector(key)) || $('panel'); n.focus({ preventScroll: true }); if (caret !== undefined && n.setSelectionRange) try { n.setSelectionRange(caret, caret); } catch {} }
 function recompute(light) {
-  imp = impact(m, sc); view.setWater(sc.level ?? tideNow(), imp.wet); paint(); strip(); water();
-  if (!light) { legend(); impactPane(); selectedPane(); saveUrl(); }
+  imp = impact(m, sc); view.setWater(sc.level ?? tideNow(), imp.wet); if (isQuiet(sc)) lens = null; paint(); strip(); water(); legend();
+  if (light) { if (++beat % 4 === 0) { if (document.body.dataset.tab === 'impact') impactPane(true); if (sel) selectedPane(); } return; }
+  impactPane(); selectedPane(); saveUrl(); const now = isQuiet(sc) ? '' : $('striptext').textContent; if (now !== said) $('say').textContent = said = now;
 }
+/** Frames the burning building and the station that answers, so the route is in view. */
+function startFire(i, inside) { const go = () => { sc.fire = i; setLayer('hydrant', true); }; inside ? go() : change(go, 'impact'); const r = impact(m, sc).fire.route, b = view.place('building', i), s = r ? view.place('fire', r.station) : b; view.focus((b[0] + s[0]) / 2, 10, (b[2] + s[2]) / 2, Math.max(170, Math.hypot(b[0] - s[0], b[2] - s[2]) * 0.75)); }
 const clear = () => { stopStorm(); stormAt = null; sc = emptyScenario(); $('answer').hidden = true; recompute(); };
 function setLevel(v) { stopStorm(); stormAt = null; sc.level = v; recompute(); }
 const count = (a) => a.reduce((n, v) => n + (v ? 1 : 0), 0);
@@ -119,7 +134,7 @@ function stopStorm() { if (timer) { clearInterval(timer); timer = null; recomput
 function playStorm() {
   if (timer) return stopStorm();
   let i = stormAt === null || stormAt >= sandy.v.length - 6 ? 150 : stormAt;
-  timer = setInterval(() => { if (document.hidden) return; i += 5; if (i >= sandy.v.length) return stopStorm(); stormTo(i, true); if (i % 4 === 0 && document.body.dataset.tab === 'impact') impactPane(); }, 130); stormTo(i, true);
+  timer = setInterval(() => { if (document.hidden) return; i += 5; if (i >= sandy.v.length) return stopStorm(); stormTo(i, true); }, 130); stormTo(i, true);
 }
 
 // ---- panes
@@ -146,39 +161,42 @@ function facts(k, i) {
   return r;
 }
 const factList = (r) => `<dl class="facts">${r.map(([a, b, hot]) => `<div><dt>${esc(a)}</dt><dd${hot ? ' class="hot"' : ''}>${esc(b)}</dd></div>`).join('')}</dl>`;
-function selectedPane() {
+const drafts = new Map(), keyOf = (s) => `${s.kind}:${items(s.kind)[s.i].id}`;
+const selectedPane = () => keep($('p-selected'), drawSelected);
+function drawSelected() {
   const p = $('p-selected');
   if (!sel) {
     p.innerHTML = `<h3>Click anything in the city</h3><p>Pick a building, a street or a marker to see its record and test an event on it. Or start with one of these.</p><div class="tries"><button type="button" class="text" data-try="flood sandy peak">Flood the city to the Sandy peak</button><button type="button" class="text" data-try="close broadway">Close Broadway</button><button type="button" class="text" data-try="burst the main under wall street">Burst a main under Wall Street</button><button type="button" class="text" data-try="cut power to seaport substation">Take the Seaport substation offline</button></div>`;
     p.querySelectorAll('[data-try]').forEach((b) => { b.onclick = () => run(b.dataset.try); }); return;
   }
   const { kind: k, i } = sel, act = [];
-  if (k === 'building') act.push(sc.fire === i ? ['End the fire', () => { sc.fire = null; }] : ['Start a fire here', () => { sc.fire = i; setLayer('hydrant', true); }, 'impact']);
+  if (k === 'building') act.push(sc.fire === i ? ['End the fire', () => { sc.fire = null; }] : ['Start a fire here', () => startFire(i, true), 'impact']);
   if (k === 'street') { act.push(sc.closed.has(i) ? ['Reopen this block', () => sc.closed.delete(i)] : ['Close this block', () => sc.closed.add(i), 'impact']); if (m.isMain(city.segs[i])) act.push(sc.burst.has(i) ? ['Repair the main', () => sc.burst.delete(i)] : ['Burst the water main', () => { sc.burst.add(i); setLayer('mains', true); }, 'impact']); }
   if (k === 'substation') act.push(sc.down.has(i) ? ['Bring back online', () => sc.down.delete(i)] : ['Take offline', () => sc.down.add(i), 'impact']);
   p.innerHTML = `<div><h3>${esc(name(k, i))}</h3><p class="kind">${KIND[k]}</p></div>${act.length ? `<div class="btns">${act.map((a, q) => `<button type="button" class="btn${q ? ' btn--line' : ''}" data-act="${q}">${a[0]}</button>`).join('')}</div>` : ''}${factList(facts(k, i))}
     <form id="addjob" class="field" novalidate><label for="note">Add to the work list</label><textarea id="note" name="note" maxlength="280" placeholder="What needs doing here?" aria-describedby="nhelp"></textarea><p class="help" id="nhelp" aria-live="polite"></p><div class="btns"><button type="submit" class="btn btn--line">Add job</button><button type="button" class="btn btn--line" id="unsel">Deselect</button></div></form>`;
   p.querySelectorAll('[data-act]').forEach((b) => { b.onclick = () => { const a = act[b.dataset.act]; change(a[1], a[2]); }; });
+  const draft = keyOf(sel); $('note').value = drafts.get(draft) || ''; $('note').oninput = (e) => drafts.set(draft, e.target.value);
   $('unsel').onclick = () => select(null);
-  $('addjob').onsubmit = (e) => { e.preventDefault(); const t = $('note'), v = t.value.trim(); if (!v) { t.setAttribute('aria-invalid', 'true'); $('nhelp').textContent = 'Write what needs doing first.'; return t.focus(); } jobs.unshift({ id: Date.now().toString(36), kind: k, ref: items(k)[i].id, name: name(k, i), note: v, at: new Date().toISOString(), done: false }); saveJobs(); openTab('list'); };
+  $('addjob').onsubmit = (e) => { e.preventDefault(); const t = $('note'), v = t.value.trim(); if (!v) { t.setAttribute('aria-invalid', 'true'); $('nhelp').textContent = 'Write what needs doing first.'; return t.focus(); } jobs.unshift({ id: Date.now().toString(36), kind: k, ref: items(k)[i].id, name: name(k, i), note: v, at: new Date().toISOString(), done: false }); drafts.delete(draft); saveJobs(); openTab('list'); $('t-list').focus(); };
 }
 function select(p, fly) {
-  sel = p && items(p.kind)?.[p.i] ? p : null;
+  sel = p && items(p.kind)?.[p.i] ? { ...p, id: items(p.kind)[p.i].id } : null;
   if (sel) { const l = layerOf(sel.kind); if (!on[l]) setLayer(l, true); if (fly) { const q = view.place(sel.kind, sel.i); view.focus(q[0], sel.kind === 'building' ? q[1] / 2 : q[1], q[2], sel.kind === 'building' ? city.buildings[sel.i].h : 90); } openTab('selected'); }
   paint(); selectedPane(); callout(); saveUrl(); view.draw();
 }
 
 const LOSS = [
-  ['Buildings with water at the door', () => rows('building', imp.depth, (d) => `${num(d, 1)} m`)],
-  ['Buildings fire crews cannot reach', () => rows('building', imp.cutOff, () => 'No route')],
-  ['Buildings without mains water', () => rows('building', imp.noWater, () => 'Off')],
-  ['Buildings without power', () => rows('building', imp.noPower, () => 'Off')],
-  ['Buildings reached over 30 s later', () => rows('building', imp.slower.map((s) => s > 30 ? s : 0), (s) => `+${clock(s)}`)],
-  ['Street blocks shut', () => rows('street', city.segs.map((_, i) => imp.blocked.has(i) ? imp.segDepth[i] || 1e-6 : 0), (d) => d >= IMPASSABLE ? `${num(d, 1)} m` : 'Closed')],
-  ['Subway entrances with water', () => rows('subway', imp.subwayWet, () => 'Wet')],
-  ['Hydrants without water', () => rows('hydrant', imp.hydrantOut, () => 'Dry')],
-  ['Substations offline', () => rows('substation', city.assets.substation.map((_, i) => imp.down.has(i)), () => 'Offline')],
-  ['Buildings inside the fire cordon', () => (imp.fire?.cordon || []).map((i) => ['building', i, `${CORDON} m`])],
+  ['Buildings with water at the door', () => rows('building', imp.depth, (d) => `${num(d, 1)} m`), 'wet-2'],
+  ['Buildings fire crews cannot reach', () => rows('building', imp.cutOff, () => 'No route'), 'cut'],
+  ['Buildings without mains water', () => rows('building', imp.noWater, () => 'Off'), 'nowater'],
+  ['Buildings without power', () => rows('building', imp.noPower, () => 'Off'), 'nopower'],
+  ['Buildings reached over 30 s later', () => rows('building', imp.slower.map((s) => s > 30 ? s : 0), (s) => `+${clock(s)}`), 'cut'],
+  ['Street blocks shut', () => rows('street', city.segs.map((_, i) => imp.blocked.has(i) ? imp.segDepth[i] || 1e-6 : 0), (d) => d >= IMPASSABLE ? `${num(d, 1)} m` : 'Closed'), 'wet-2'],
+  ['Subway entrances with water', () => rows('subway', imp.subwayWet, () => 'Wet'), 'wet-2'],
+  ['Hydrants without water', () => rows('hydrant', imp.hydrantOut, () => 'Dry'), 'nowater'],
+  ['Substations offline', () => rows('substation', city.assets.substation.map((_, i) => imp.down.has(i)), () => 'Offline'), 'cut'],
+  ['Buildings inside the fire cordon', () => (imp.fire?.cordon || []).map((i) => ['building', i, `${CORDON} m`]), 'cut'],
 ];
 const rows = (k, arr, f) => arr.map((v, i) => [v, i]).filter((r) => r[0]).sort((a, b) => b[0] - a[0]).map(([v, i]) => [k, i, f(v)]);
 function events() {
@@ -190,22 +208,25 @@ function events() {
   for (const i of sc.down) e.push([`${name('substation', i)} offline`, () => sc.down.delete(i)]);
   return e;
 }
-let openLoss = new Set([0]);
-function impactPane() {
-  const p = $('p-impact'), scroll = $('panel').scrollTop;
+const more = new Set(); let about = false;
+const impactPane = (playing) => keep($('p-impact'), () => drawImpact(playing));
+function drawImpact(playing) {
+  const p = $('p-impact');
   if (isQuiet(sc)) { p.innerHTML = '<h3>Nothing is happening</h3><p>Raise the harbour, close a street or take a substation offline, and the losses are counted here.</p><div><button type="button" class="btn" id="tryflood">Flood to the Sandy peak</button></div>'; $('tryflood').onclick = () => run('flood sandy peak'); return; }
-  const ev = events(), f = imp.fire, losses = LOSS.map(([t, g], i) => [t, g(), i]), some = losses.filter((l) => l[1].length), none = losses.filter((l) => !l[1].length && l[2] < 8);
+  const ev = events(), f = imp.fire, losses = LOSS.map(([t, g], i) => [t, g(), i]), some = losses.filter((l) => l[1].length);
+  // While the storm plays, only the numbers change, so nothing under the pointer or the keyboard is replaced.
+  if (playing && lens === null && p.querySelectorAll('[data-loss]').length === LOSS.length) { p.querySelector('[data-ev="0"]')?.previousElementSibling.replaceChildren(ev[0]?.[0] || ''); losses.forEach(([, l, i]) => { const d = p.querySelector(`[data-loss="${i}"]`); d.querySelector('b').textContent = num(l.length); d.classList.toggle('loss--none', !l.length); }); return; }
   p.innerHTML = `<div><h2>Happening now</h2><ul class="events">${ev.map(([t], i) => `<li><span>${esc(t)}</span><button type="button" class="icon" data-ev="${i}" aria-label="Remove: ${esc(t)}">${X}</button></li>`).join('')}</ul>${sc.burst.size ? `<label class="check"><input type="checkbox" id="stuck" name="stuck"${sc.stuck ? ' checked' : ''}>Valves stick, so the next mains shut too</label>` : ''}</div>
     ${f ? `<div><h2>Fire response</h2>${factList([['Crew', f.route ? city.assets.fire[f.route.station].n : 'No crew can get there', !f.route], ['Drive time', clock(f.secs), f.secs > f.base + 1], ...(f.secs > f.base + 1 && Number.isFinite(f.base) ? [['On a normal day', clock(f.base)]] : []), [`Working hydrants within ${HYDRANT_REACH} m`, num(f.hydrants.length), !f.hydrants.length], ...(f.hydrantsLost ? [['Hydrants lost to the burst main', num(f.hydrantsLost), 1]] : [])])}</div>` : ''}
-    <div><h2>What the city loses</h2>${some.map(([t, l, i]) => `<details class="loss" data-loss="${i}"${openLoss.has(i) ? ' open' : ''}><summary>${t}<b>${num(l.length)}</b></summary><ul>${l.slice(0, 60).map(([k, q, v]) => `<li><button type="button" class="text" data-go="${k}:${q}">${esc(name(k, q))}</button><span>${esc(v)}</span></li>`).join('')}${l.length > 60 ? `<li><span>${num(l.length - 60)} more in the CSV</span></li>` : ''}</ul></details>`).join('')}${none.map(([t]) => `<p class="loss loss--none">${t}<span>0</span></p>`).join('')}</div>
+    <div><h2>What the city loses</h2><p class="note">Open one to see it alone on the map.</p>${losses.map(([t, l, i]) => { const n = more.has(i) ? 200 : 8; return `<details class="loss${l.length ? '' : ' loss--none'}" data-loss="${i}"${lens === i ? ' open' : ''}><summary>${t}<b>${num(l.length)}</b></summary>${lens !== i ? '' : l.length ? `<ul>${l.slice(0, n).map(([k, q, v]) => `<li><button type="button" class="text" data-go="${k}:${q}">${esc(name(k, q))}</button><span>${esc(v)}</span></li>`).join('')}</ul>${l.length > n ? n === 8 ? `<button type="button" class="text more" data-more="${i}">Show ${num(Math.min(200, l.length) - 8)} more</button>` : `<p class="note">${num(l.length - 200)} more in the CSV.</p>` : ''}` : '<p class="note">None in this scenario.</p>'}</details>`; }).join('')}</div>
     <div class="btns"><button type="button" class="btn" id="csv"${some.length ? '' : ' disabled'}>Download CSV</button><button type="button" class="btn btn--line" id="share">Copy link</button></div><p class="note" id="shared" role="status"></p>
-    <details class="about"><summary>How this is worked out</summary><div><p class="note">Water spreads from the harbour into every 5 m cell it can reach below the chosen level. It ignores waves, pumps, drains, flood walls and how long the water takes to arrive.</p><p class="note">A street shuts at ${IMPASSABLE} m of water. Drive times use the street network at 80% of the speed limit, with no traffic or call-handling time, and only the ${plural(city.assets.fire.length, 'fire station')} inside this area.</p><p class="note">Water mains and power areas are modelled: one main per street with a valve at each junction, and each building on its nearest substation. The real networks are not public. A substation trips when water reaches it.</p><p class="note">Use this to compare scenarios, not to make safety decisions.</p></div></details>`;
-  $('panel').scrollTop = scroll;
+    <details class="about"${about ? ' open' : ''}><summary>How this is worked out</summary><div><p class="note">Water spreads from the harbour into every 5 m cell it can reach below the chosen level. It ignores waves, pumps, drains, flood walls and how long the water takes to arrive.</p><p class="note">A street shuts at ${IMPASSABLE} m of water. Drive times use the street network at 80% of the speed limit, with no traffic or call-handling time. Crews may drive against one-way signs. On a block you closed they walk the last part at ${ON_FOOT} m a second. The model has only the ${plural(city.assets.fire.length, 'fire station')} inside this area.</p><p class="note">Water mains and power areas are modelled: one main per street with a valve at each junction, and each building on its nearest substation. The real networks are not public. A substation trips when water reaches it.</p><p class="note">Use this to compare scenarios, not to make safety decisions.</p></div></details>`;
   p.querySelectorAll('[data-ev]').forEach((b) => { b.onclick = () => change(ev[b.dataset.ev][1]); });
   p.querySelectorAll('[data-go]').forEach((b) => { b.onclick = () => { const [k, i] = b.dataset.go.split(':'); stopStorm(); select({ kind: k, i: +i }, true); }; });
-  p.querySelectorAll('[data-loss]').forEach((d) => { d.ontoggle = () => { openLoss[d.open ? 'add' : 'delete'](+d.dataset.loss); }; });
+  p.querySelectorAll('[data-loss]').forEach((d) => { d.firstElementChild.onclick = (e) => { e.preventDefault(); stopStorm(); const i = +d.dataset.loss; setLens(lens === i ? null : i); }; });
+  p.querySelectorAll('[data-more]').forEach((b) => { b.onclick = () => { more.add(+b.dataset.more); impactPane(); $('panel').focus({ preventScroll: true }); }; }); p.querySelector('.about').ontoggle = (e) => { about = e.target.open; };
   if ($('stuck')) $('stuck').onchange = (e) => change(() => { sc.stuck = e.target.checked; });
-  $('csv').onclick = () => csv('citytwin-impact.csv', [['Loss', 'Type', 'Name', 'Address or block', 'Detail'], ...losses.flatMap(([t, l]) => l.map(([k, i, v]) => [t, KIND[k], name(k, i), k === 'building' ? items(k)[i].a : k === 'street' ? blockOf(items(k)[i]) : '', v]))]);
+  $('csv').onclick = () => csv('citytwin-impact.csv', [['Loss', 'Type', 'Name', 'Address or block', 'Detail', 'Asset ID'], ...losses.flatMap(([t, l]) => l.map(([k, i, v]) => [t, KIND[k], name(k, i), k === 'building' ? items(k)[i].a : k === 'street' ? blockOf(items(k)[i]) : '', v, items(k)[i].id]))]);
   $('share').onclick = async () => { saveUrl(); try { await navigator.clipboard.writeText(location.href); $('shared').textContent = 'Link copied. It opens this exact scenario.'; } catch { $('shared').textContent = 'Copy the address from your browser bar. It holds this scenario.'; } };
 }
 function csv(file, data) {
@@ -251,7 +272,8 @@ function run(text) {
   if (!x) { const h = search(index, text, 1)[0]; if (h) return choose(h); return say(`Nothing here matches “${esc(text)}”. I can search names and addresses, and I understand commands like “flood 3 m”, “close Wall Street”, “fire at Woolworth” or “how many buildings flood at 2 m?”`); }
   if (x.do === 'clear') return clear();
   if (x.do === 'miss') return say(`There is no ${x.what} called “${esc(x.q)}” in this part of the city.`);
-  if (x.do === 'level') { setLevel(x.level); return openTab('impact'); }
+  if (x.do === 'level') { setLevel(x.level); openTab('impact'); if (x.capped) say(`The model stops at ${TOP} m, so the harbour is set to ${TOP} m.`); return; }
+  if (x.do === 'status') { const s = x.street.segs, by = s.filter((i) => sc.closed.has(i)).length, wet = s.filter((i) => imp.segDepth[i] >= IMPASSABLE).length; return say(by || wet ? `${esc(x.street.label)}: ${[by && `you closed ${plural(by, 'block')}`, wet && `${plural(wet, 'block')} under water`].filter(Boolean).join(', ')}, out of ${num(s.length)}.` : `${esc(x.street.label)} is open in this scenario. The model has no live road closures.`); }
   if (x.do === 'peak') { stopStorm(); stormTo(peakI); return openTab('impact'); }
   if (x.do === 'sandy') { openTab('impact'); if (!timer) playStorm(); return; }
   if (x.do === 'close' || x.do === 'open') {
@@ -260,9 +282,14 @@ function run(text) {
   }
   if (x.do === 'burst') { const n = (i) => m.at.b.filter((b) => b.seg === i).length, i = x.street.segs.filter((s) => m.isMain(city.segs[s])).sort((a, b) => n(b) - n(a))[0]; if (i === undefined) return say(`${esc(x.street.label)} is a bridge, tunnel or highway, so no main is modelled under it.`); change(() => { sc.burst.add(i); setLayer('mains', true); }, 'impact'); return view.focus(...view.place('street', i), 90); }
   if (x.do === 'down') { change(() => sc.down.add(x.i), 'impact'); return view.focus(...view.place('substation', x.i), 160); }
-  if (x.do === 'fire') { change(() => { sc.fire = x.i; setLayer('hydrant', true); }, 'impact'); return view.focus(...view.place('building', x.i), 110); }
+  if (x.do === 'fire') { return startFire(x.i); }
   if (x.do === 'tide') { const t = live.tide; return say(t?.state === 'ok' ? `The harbour stood at ${num(t.value.level, 2)} m at the Battery ${ago(t.at)}.${t.value.high ? ` High tide of ${num(t.value.high.level, 2)} m is due ${when(t.value.high.at)}, your time.` : ''}` : 'The Battery tide gauge is not answering right now.'); }
-  if (x.do === 'first') { const i = m.wetAt.reduce((b, v, k) => v < m.wetAt[b] ? k : b, 0); return say(`${esc(name('building', i))} floods first, when the harbour reaches ${num(Math.max(0, m.wetAt[i]), 2)} m.`, [['Show it', () => select({ kind: 'building', i }, true)]]); }
+  if (x.do === 'first') { const at = x.kind === 'building' ? m.wetAt : items(x.kind).map((o, i) => x.kind === 'street' ? Math.min(...m.segSamples[i].map((c) => m.spill[c] / 100)) : Math.max(o.g, m.spill[m.cellAt(o.x, o.z)] / 100)), i = at.reduce((b, v, k) => v < at[b] ? k : b, 0); return say(at[i] > TOP ? `None of them flood below ${TOP} m.` : `${esc(name(x.kind, i))} floods first, when the harbour reaches ${num(Math.max(0, at[i]), 2)} m.`, [['Show it', () => select({ kind: x.kind, i }, true)]]); }
+  if (x.do === 'count' && x.cause !== 'flood') {
+    const n = x.kind === 'hydrant' ? count(imp.hydrantOut) : x.kind === 'street' ? imp.blocked.size : count({ power: imp.noPower, mains: imp.noWater, cutoff: imp.cutOff, closed: [] }[x.cause]); if (x.kind === 'building' && x.cause === 'closed') return say('The model does not hold which buildings are closed.');
+    const thing = { building: 'building', street: 'street block', hydrant: 'hydrant' }[x.kind], what = { power: 'without power', mains: 'without mains water', cutoff: 'out of reach of fire crews', closed: 'shut' }[x.cause];
+    return say(`In this scenario, ${num(n)} of ${plural(items(x.kind).length, thing)} ${n === 1 ? 'is' : 'are'} ${what}.${isQuiet(sc) ? ' Nothing is being simulated yet.' : ''}`);
+  }
   if (x.do === 'count') {
     const level = x.sandy ? sandy.peak.v : x.level ?? sc.level ?? sandy.peak.v, r = impact(m, { ...emptyScenario(), level }), l = items(x.kind), wet = l.map((o, i) => x.kind === 'building' ? r.depth[i] > 0 : x.kind === 'street' ? r.segDepth[i] >= IMPASSABLE : x.kind === 'subway' ? r.subwayWet[i] : x.kind === 'hydrant' ? r.hydrantWet[i] : r.wet[m.cellAt(o.x, o.z)] && level > o.g);
     const ids = wet.map((w, i) => w ? i : -1).filter((i) => i >= 0), w = { building: ['building'], street: ['street block'], hospital: ['hospital'], school: ['school'], fire: ['fire station'], police: ['police station'], substation: ['substation'], subway: ['subway entrance'], hydrant: ['hydrant'], basin: ['catch basin'] }[x.kind][0];
@@ -298,7 +325,7 @@ const feeds = startLive(city, (id, f) => {
   if (id === 'tide' && sc.level === null) { view.setWater(tideNow(), null); water(); }
   if (id === 'bikes' || id === 'traffic') {
     const s = $('s-' + id), sw = $('sw-' + id);
-    if (f.value) { view.points(id, f.value, 9, 6); sw.disabled = false; sw.parentElement.querySelector('.num').textContent = num(f.value.length); s.textContent = f.state === 'error' ? `Feed down, last read ${ago(f.at)}` : id === 'traffic' && Date.now() - f.at > 36e5 ? `City feed last published ${ago(f.at)}` : `Read ${ago(f.at)}`; setLayer(id, on[id]); paint(); if (sel?.kind === id) selectedPane(); }
+    const was = sel?.kind === id && sel.id; if (f.value) { view.points(id, f.value, 9, 6); sw.disabled = false; sw.parentElement.querySelector('.num').textContent = num(f.value.length); s.textContent = f.state === 'error' ? `Feed down, last read ${ago(f.at)}` : id === 'traffic' && Date.now() - f.at > 36e5 ? `City feed last published ${ago(f.at)}` : `Read ${ago(f.at)}`; setLayer(id, on[id]); if (was) { const i = f.value.findIndex((o) => o.id === was); if (i < 0) select(null); else sel.i = i; } paint(); if (sel?.kind === id) selectedPane(); }
     else s.textContent = 'Feed unavailable';
   }
 });

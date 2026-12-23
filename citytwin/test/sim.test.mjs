@@ -34,3 +34,13 @@ test('fast flood matches a plain flood fill from the harbour', () => {
   }
 });
 test('wetAt is the exact tipping point', () => { for (const i of [3, 50, 222, 500]) { const l = m.wetAt[i]; assert.equal(impact(m, sc({ level: l - 0.02 })).depth[i], 0); assert.ok(impact(m, sc({ level: l + 0.02 })).depth[i] > 0); } });
+
+test('closing a block does not strand the buildings on it', () => {
+  let stranded = 0; const with_ = new Set(m.at.b.map((b) => b.seg));
+  for (const i of with_) { const r = impact(m, { ...emptyScenario(), closed: new Set([i]) }); m.at.b.forEach((b, k) => { if (b.seg === i && r.cutOff[k]) stranded++; if (b.seg === i && Number.isFinite(m.base.secs[k]) && !r.cutOff[k]) assert.ok(r.secs[k] >= m.base.secs[k] - 1e-6); }); }
+  assert.ok(stranded < 10, `${stranded} stranded`);
+});
+
+test('closing all of Broadway slows crews but strands nobody', () => {
+  const closed = new Set(city.segs.map((s, i) => s.n === 'Broadway' ? i : -1).filter((i) => i >= 0)), r = impact(m, { ...emptyScenario(), closed }); assert.equal(n(r.cutOff), 0); assert.ok(r.slower.some((s) => s > 1)); for (let i = 0; i < city.buildings.length; i++) if (Number.isFinite(r.secs[i])) assert.ok(routeTo(m, respond(m, closed, new Set(), closed), i));
+});
