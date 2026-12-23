@@ -13,7 +13,7 @@ npm install
 npm start
 ```
 
-Open http://localhost:4870, enter your name, create the Quotations agent and pick an example request. It starts with sample stock, customers and invoices. To use your own, remove the samples in Settings, then import CSV files from Records.
+Open http://localhost:4870, enter your name, create the Quotations agent and pick an example request. It starts with sample stock, customers and invoices. To use your own, remove the samples in Settings, then import CSV files from Records. An import shows what it will add and update first, and leaves columns that are not in the file alone.
 
 ## Two ways to run agents
 
@@ -34,7 +34,8 @@ It uses `claude-opus-5-6`, which needs 30-day data retention on your Claude orga
 - Tools that send something, or change another system, wait for a person. Only quotations can have an amount below which they go out alone.
 - Even below that amount it asks when the customer is not on file, stock is short, or the discount is above the one agreed.
 - The server works out prices, totals and recipients from your records. An agent cannot set them, and neither can the text of a request.
-- Stock, payment and status are checked again at the moment of approval.
+- An approval covers exactly what was on screen. If the recipient, amount, stock warning or document has changed since, nothing goes out and the reviewer is asked to look again.
+- A repeat order or reminder is left out, or flagged, while an earlier one is still waiting.
 - A run stops after 24 turns or 60 tool calls.
 
 ## Connect it
@@ -42,7 +43,7 @@ It uses `claude-opus-5-6`, which needs 30-day data retention on your Claude orga
 | What | How |
 | --- | --- |
 | Requests in | Each agent has an inbox address and key on its page. Send JSON with `email`, `name`, `subject` and `text`. An `Idempotency-Key` header stops repeats. |
-| Email out | Set `AGENTFLOW_MAIL_WEBHOOK` to an https address that accepts `{id, to, subject, text, attachment}` as JSON. `attachment` is the quotation or order as data, so your email service lays it out. Without this, approved messages wait in the outbox and are not sent. |
+| Email out | Set `AGENTFLOW_MAIL_WEBHOOK` to an https address that accepts `{id, to, subject, text, attachment}` as JSON. `attachment` is the quotation or order as data, so your email service lays it out. Without this, approved messages wait in the outbox and are not sent. Send them yourself and mark them, or discard them. Connecting a service later does not release them on its own. |
 | Other systems | Add an API under Connections. If it needs a key, set the key in a variable starting with `AGENTFLOW_KEY_`. |
 
 Connections accept only https and refuse addresses inside your own network. `AGENTFLOW_ALLOW_PRIVATE=1` lifts that.

@@ -19,7 +19,16 @@ const openOrder = (db, id, run) => { const o = orderOf(db, id); if (!o || o.run_
 const lines = (list) => { if (!list.length) fail('Add at least one line.'); if (list.length > 40) fail('A document can hold 40 lines at most.'); const by = new Map(); for (const l of list) { if (!(l.quantity >= 1 && l.quantity <= 100000)) fail(`${l.quantity} is not a quantity that can be supplied.`); const k = String(l.sku).toUpperCase(); by.set(k, (by.get(k) || 0) + l.quantity); } return [...by].map(([sku, quantity]) => ({ sku, quantity })); };
 const text = (v, max, what) => { const t = String(v).trim(); if (!t) fail(`The ${what} is empty.`); if (t.length > max) fail(`The ${what} is longer than ${max} characters.`); return t; };
 const sender = (run) => run.request.email || fail('This run did not come from a customer, so there is nobody to reply to.');
-const post = (db, ctx, m) => { const id = newId('msg'); db.insert('outbox', { id, run_id: ctx.run.id, approval_id: ctx.approval, recipient: m.to, subject: m.subject, body: m.body, attachment: m.attachment || null, status: 'held', created: now() }); return id; };
+const post = (db, ctx, m) => { const id = newId('msg'); db.insert('outbox', { id, run_id: ctx.run.id, approval_id: ctx.approval, recipient: m.to, subject: m.subject, body: m.body, attachment: m.attachment || null, about: m.about || m.attachment || null, status: ctx.mail ? 'queued' : 'held', created: now() }); return { to: m.to, message_id: id, in_outbox: true, ...(ctx.mail ? { note: 'Passed to the email service.' } : { note: 'Placed in the outbox. No email service is connected, so it has not been sent. Do not say that it was.' }) }; };
+/** Called when a message has really gone out: by the email service, or because a person says they sent it. Only now do the records change. */
+export function released(db, m) {
+  if (!m.about) return; if (/^Q-/.test(m.about) && m.attachment) return db.run("update quotes set status = 'sent' where id = ?", m.about);
+  const o = m.attachment && orderOf(db, m.about); if (o) { if (o.status !== 'approved') return; for (const l of o.lines) db.run('update products set on_order = on_order + ? where sku = ?', l.quantity, l.sku); return db.run("update orders set status = 'sent' where id = ?", o.id); }
+  db.run('update invoices set reminded = ? where id = ?', now(), m.about);
+}
+/** Quantity already asked for in orders that have not gone out yet: approved, or waiting for a person. */
+const pending = (db, sku, except = '') => db.all("select id, lines from orders o where id != ? and (status = 'approved' or (status = 'draft' and exists (select 1 from approvals a join steps s on s.id = a.step_id where a.status = 'waiting' and a.tool = 'send_order' and json_extract(s.input, '$.order_id') = o.id)))", except).reduce((n, o) => n + JSON.parse(o.lines).filter((l) => l.sku === sku).reduce((k, l) => k + l.quantity, 0), 0);
+const chasing = (db, invoice, step = 0) => !!db.get("select 1 x from outbox where about = ? and status in ('held', 'queued', 'failed')", invoice) || !!db.get("select 1 x from approvals a join steps s on s.id = a.step_id where a.status = 'waiting' and a.tool = 'send_reminder' and s.id != ? and json_extract(s.input, '$.invoice_id') = ?", step, invoice);
 const short = (db, q) => q.lines.map((l) => [l, product(db, l.sku).on_hand]).filter(([l, have]) => have < l.quantity);
 
 /*
@@ -68,19 +77,19 @@ export const TOOLS = {
       for (const [l, have] of short(db, q)) must.push(`${l.name}: ${l.quantity} asked for, ${have} in stock.`);
       return { to: q.email, amount: q.total, currency: q.currency, must, quote: q };
     },
-    run(i, ctx) { const q = openQuote(ctx.db, i.quote_id, ctx.run); ctx.db.run("update quotes set status = 'sent' where id = ?", q.id); return { sent_to: q.email, message_id: post(ctx.db, ctx, { to: q.email, subject: text(i.subject, 200, 'subject'), body: text(i.message, 5000, 'message'), attachment: q.id }) }; },
+    run(i, ctx) { const q = openQuote(ctx.db, i.quote_id, ctx.run); ctx.db.run("update quotes set status = 'approved' where id = ?", q.id); return post(ctx.db, ctx, { to: q.email, subject: text(i.subject, 200, 'subject'), body: text(i.message, 5000, 'message'), attachment: q.id }); },
   },
   send_reply: {
     label: 'Reply to the customer', about: 'Emails the person who wrote in', group: 'Customers', sensitive: true,
     description: 'Email the person who sent this request, for example to ask which product they mean or to say that something cannot be supplied. It can only go to them. A person in the business approves it first.',
     schema: S({ subject: str('Email subject'), message: str('Plain text email') }),
     review: (_, { run }) => ({ to: sender(run), must: [] }),
-    run: (i, ctx) => ({ sent_to: sender(ctx.run), message_id: post(ctx.db, ctx, { to: sender(ctx.run), subject: text(i.subject, 200, 'subject'), body: text(i.message, 5000, 'message') }) }),
+    run: (i, ctx) => post(ctx.db, ctx, { to: sender(ctx.run), subject: text(i.subject, 200, 'subject'), body: text(i.message, 5000, 'message') }),
   },
   low_stock: {
     label: 'Find low stock', about: 'Reads the stock list', group: 'Stock',
-    description: 'List products at or below their reorder level, counting stock already on order, with the supplier and the quantity needed to reach the target level.',
-    schema: S({}), run: (_, { db }) => ({ products: db.all('select * from products where on_hand + on_order <= reorder_at order by supplier, name').map((p) => ({ sku: p.sku, name: p.name, on_hand: p.on_hand, on_order: p.on_order, reorder_level: p.reorder_at, suggested_quantity: p.reorder_to - p.on_hand - p.on_order, supplier: p.supplier })).filter((p) => p.suggested_quantity > 0) }),
+    description: 'List products at or below their reorder level, counting stock already on order or waiting to be ordered, with the supplier and the quantity needed to reach the target level.',
+    schema: S({}), run: (_, { db }) => ({ products: db.all('select * from products order by supplier, name').map((p) => ({ ...p, on_order: p.on_order + pending(db, p.sku) })).filter((p) => p.on_hand + p.on_order <= p.reorder_at).map((p) => ({ sku: p.sku, name: p.name, on_hand: p.on_hand, on_order: p.on_order, reorder_level: p.reorder_at, suggested_quantity: p.reorder_to - p.on_hand - p.on_order, supplier: p.supplier })).filter((p) => p.suggested_quantity > 0) }),
   },
   draft_order: {
     label: 'Draft a purchase order', about: 'Writes a draft that only your team can see', group: 'Stock',
@@ -95,20 +104,20 @@ export const TOOLS = {
     label: 'Send the purchase order', about: 'Emails the order to the supplier', group: 'Stock', sensitive: true,
     description: 'Email a draft purchase order to its supplier. A person in the business approves it first.',
     schema: S({ order_id: str('From draft_order, such as PO-501'), subject: str('Email subject'), message: str('Plain text email to the supplier') }),
-    review(i, { db, run }) { const o = openOrder(db, i.order_id, run); return { to: o.email, must: [], order: o }; },
-    run(i, ctx) { const o = openOrder(ctx.db, i.order_id, ctx.run); for (const l of o.lines) ctx.db.run('update products set on_order = on_order + ? where sku = ?', l.quantity, l.sku); ctx.db.run("update orders set status = 'sent' where id = ?", o.id); return { sent_to: o.email, message_id: post(ctx.db, ctx, { to: o.email, subject: text(i.subject, 200, 'subject'), body: text(i.message, 5000, 'message'), attachment: o.id }) }; },
+    review(i, { db, run }) { const o = openOrder(db, i.order_id, run), must = []; for (const l of o.lines) { const p = product(db, l.sku), coming = p.on_order + pending(db, l.sku, o.id); if (coming && p.on_hand + coming + l.quantity > p.reorder_to) must.push(`${p.name}: ${coming} already on order or waiting to be ordered. This would go above your target of ${p.reorder_to}.`); } return { to: o.email, must, order: o }; },
+    run(i, ctx) { const o = openOrder(ctx.db, i.order_id, ctx.run); ctx.db.run("update orders set status = 'approved' where id = ?", o.id); return post(ctx.db, ctx, { to: o.email, subject: text(i.subject, 200, 'subject'), body: text(i.message, 5000, 'message'), attachment: o.id }); },
   },
   overdue_invoices: {
     label: 'Find overdue invoices', about: 'Reads the invoice list', group: 'Finance',
     description: 'List unpaid invoices past their due date that have had no reminder in the last 7 days.',
-    schema: S({}), run: (_, { db }) => ({ invoices: db.all('select i.*, c.name, c.company from invoices i left join customers c on c.email = i.email where paid = 0 and due < ? and (reminded is null or reminded < ?) order by due', now().slice(0, 10), new Date(Date.now() - 7 * 864e5).toISOString()).map((r) => ({ invoice_id: r.id, customer: r.name, company: r.company, amount: money(r.amount, db.setting('company').currency), due: r.due, days_late: Math.floor((Date.now() - Date.parse(r.due)) / 864e5) })) }),
+    schema: S({}), run: (_, { db }) => ({ invoices: db.all('select i.*, c.name, c.company from invoices i left join customers c on c.email = i.email where paid = 0 and due < ? and (reminded is null or reminded < ?) order by due', now().slice(0, 10), new Date(Date.now() - 7 * 864e5).toISOString()).filter((r) => !chasing(db, r.id)).map((r) => ({ invoice_id: r.id, customer: r.name, company: r.company, amount: money(r.amount, db.setting('company').currency), due: r.due, days_late: Math.floor((Date.now() - Date.parse(r.due)) / 864e5) })) }),
   },
   send_reminder: {
     label: 'Send a payment reminder', about: 'Emails the customer on the invoice', group: 'Finance', sensitive: true,
     description: 'Email a payment reminder to the customer on an invoice. A person in the business approves it first.',
     schema: S({ invoice_id: str('From overdue_invoices, such as INV-2041'), subject: str('Email subject'), message: str('Plain text email') }),
-    review(i, { db }) { const v = db.get('select * from invoices where id = ?', i.invoice_id) || fail(`There is no invoice ${i.invoice_id}.`); if (v.paid) fail(`Invoice ${v.id} has been paid. Do not chase it.`); return { to: v.email, amount: v.amount, currency: db.setting('company').currency, must: [], invoice: v }; },
-    run(i, ctx) { const { to } = this.review(i, ctx); ctx.db.run('update invoices set reminded = ? where id = ?', now(), i.invoice_id); return { sent_to: to, message_id: post(ctx.db, ctx, { to, subject: text(i.subject, 200, 'subject'), body: text(i.message, 5000, 'message') }) }; },
+    review(i, { db, step }) { const v = db.get('select * from invoices where id = ?', i.invoice_id) || fail(`There is no invoice ${i.invoice_id}.`); if (v.paid) fail(`Invoice ${v.id} has been paid. Do not chase it.`); const must = []; if (chasing(db, v.id, step)) must.push('Another reminder for this invoice is already waiting.'); if (v.reminded && Date.now() - Date.parse(v.reminded) < 7 * 864e5) must.push(`This customer was already reminded on ${v.reminded.slice(0, 10)}.`); return { to: v.email, amount: v.amount, currency: db.setting('company').currency, must, invoice: v }; },
+    run(i, ctx) { const { to } = this.review(i, ctx); return post(ctx.db, ctx, { to, about: i.invoice_id, subject: text(i.subject, 200, 'subject'), body: text(i.message, 5000, 'message') }); },
   },
   create_task: {
     label: 'Leave a task for a person', about: 'Adds to your team’s task list', group: 'Team',
@@ -127,7 +136,7 @@ export function toolbox(db) {
       label: c.name, about: `${c.method} ${new URL(c.url).host}`, group: 'Your connections', sensitive: write, connection: c.id,
       description: `${c.about} ${write ? 'This changes something in another system, so a person approves it first.' : 'Read only.'}`,
       schema: write ? S({ body: str('The JSON body to send, as text') }) : S({ query: { type: 'array', description: 'Query parameters, or an empty list', items: S({ name: str('Parameter name'), value: str('Parameter value') }) } }),
-      review: (i) => { try { JSON.parse(i.body); } catch { fail('The body is not valid JSON.'); } return { to: new URL(c.url).host, must: [], body: i.body }; },
+      review: (i) => { try { JSON.parse(i.body); } catch { fail('The body is not valid JSON.'); } return { to: new URL(c.url).host, must: [], body: i.body, call: `${c.method} ${c.url}`, connection: c.id }; },
       run: (i) => callOut(c, i).catch((e) => { throw new ToolError(e.message); }), slow: true,
     };
   }

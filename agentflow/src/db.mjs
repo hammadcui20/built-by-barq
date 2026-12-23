@@ -19,7 +19,7 @@ create table if not exists steps (id integer primary key autoincrement, run_id t
 create table if not exists approvals (id text primary key, run_id text not null, step_id integer not null, tool text not null, review text not null, status text not null, decided_by text, decided text, note text, created text not null);
 create table if not exists quotes (id text primary key, run_id text not null, email text not null, name text, company text, known integer not null, lines text not null, subtotal integer not null, discount_pct real not null, discount integer not null, tax_pct real not null, tax integer not null, total integer not null, currency text not null, valid_until text not null, note text, status text not null, created text not null);
 create table if not exists orders (id text primary key, run_id text not null, supplier text not null, email text not null, lines text not null, status text not null, created text not null);
-create table if not exists outbox (id text primary key, run_id text not null, approval_id text, recipient text not null, subject text not null, body text not null, attachment text, status text not null, error text, created text not null);
+create table if not exists outbox (id text primary key, run_id text not null, approval_id text, recipient text not null, subject text not null, body text not null, attachment text, about text, status text not null, error text, created text not null);
 create table if not exists tasks (id text primary key, run_id text, department text not null, title text not null, detail text, done integer not null default 0, created text not null);
 create table if not exists connections (id text primary key, name text not null, slug text not null unique, method text not null, url text not null, about text not null, auth_header text, auth_env text, created text not null);
 create table if not exists events (n integer primary key, at text not null, kind text not null, actor text not null, action text not null, subject text, run_id text, detail text, prev text not null, hash text not null);
@@ -59,6 +59,7 @@ export function open(file) {
     nextNumber(prefix, table, from) { const r = db.get(`select max(cast(substr(id, ${prefix.length + 1}) as integer)) as n from ${table}`); return prefix + Math.max(from, (r?.n || 0) + 1); },
     close: () => raw.close(),
   };
+  if (!db.all('pragma table_info(outbox)').some((c) => c.name === 'about')) raw.exec('alter table outbox add column about text'); // databases made before this column existed
   if (!db.setting('company')) db.tx(() => { seed(db); db.log('system', 'AgentFlow', 'started with sample data'); });
   return db;
 }
