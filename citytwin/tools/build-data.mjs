@@ -119,10 +119,10 @@ for (const b of bld) {
   const main = polys[0]; if (!main || area(main[0]) < 20 || !+b.height_roof) continue;
   const p = lot.get(b.mappluto_bbl) || lot.get(b.base_bbl) || {}, c0 = centre(main[0]);
   // On a pier the survey records the water, not the deck, so take the level of the nearest shore and say so.
-  let g0 = +b.ground_elevation * FT, est = 0; if (g0 < 0.9 || ground(...c0) <= -3) { g0 = Math.max(g0, shoreLevel(...c0)); est = 1; }
+  let g0 = parseFloat(b.ground_elevation) * FT, est = 0; if (!Number.isFinite(g0)) { g0 = ground(...c0); est = 2; } if (g0 < 0.9 || ground(...c0) <= -3) { g0 = Math.max(g0, shoreLevel(...c0)); est = 1; }
   buildings.push({
     id: 'b' + b.bin + (buildings.some((q) => q.id === 'b' + b.bin) ? '-' + b.objectid : ''), poly: polys.map((q) => q.map((r) => r.flat())), c: c0,
-    h: r1(+b.height_roof * FT), g: r1(g0), ...(est && { e: 1 }), y: +b.construction_year || +p.yearbuilt || null,
+    h: r1(+b.height_roof * FT), g: r1(g0), ...(est && { e: est }), y: +b.construction_year || +p.yearbuilt || null,
     a: p.address ? title(p.address) : null, use: LAND[+p.landuse] || null, fl: +p.numfloors || null, un: +p.unitsres || 0, m2: Math.round(area(main[0])),
   });
 }

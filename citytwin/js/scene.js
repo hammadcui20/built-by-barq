@@ -8,7 +8,7 @@ export function token(name) {
   const [r, g, b] = swatch.getImageData(0, 0, 1, 1).data; return new THREE.Color().setRGB(r / 255, g / 255, b / 255, THREE.SRGBColorSpace);
 }
 
-export function createScene(canvas, m, { onPick, onHover, onMove }) {
+export function createScene(canvas, m, { onPick, onHover, onMove, home }) {
   const { city, terrain, nx, nz, cell, x0, z0 } = m;
   const C = Object.fromEntries(['paper', 'accent'].map((k) => [k, token('--color-' + k)]).concat(['city-land', 'city-park', 'city-sea', 'city-street', 'city-plinth', 'city-build', 'city-build-hi', 'city-flood', 'wet-1', 'wet-2', 'wet-3', 'cut', 'nowater', 'nopower', 'unknown', 'main', 'asset', 'ramp-1', 'ramp-2', 'ramp-3', 'ramp-4', 'ramp-5'].map((k) => [k, token('--' + k)])));
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
@@ -16,7 +16,7 @@ export function createScene(canvas, m, { onPick, onHover, onMove }) {
   renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap; renderer.shadowMap.autoUpdate = false; renderer.shadowMap.needsUpdate = true;
   const scene = new THREE.Scene(); scene.fog = new THREE.Fog(C.paper, 2600, 5200);
   const camera = new THREE.PerspectiveCamera(38, 1, 5, 9000);
-  const HOME = { p: [-1010, 800, 1480], t: [-70, 40, 30] };
+  const mid = [...city.buildings].map((b) => b.g).sort((a, b) => a - b)[city.buildings.length >> 1] || 0, HOME = home || { p: [-1080, 860 + mid, 1420], t: [0, 30 + mid, 40] };
   camera.position.set(...HOME.p);
   const controls = new OrbitControls(camera, canvas); controls.target.set(...HOME.t);
   Object.assign(controls, { enableDamping: true, dampingFactor: 0.12, maxPolarAngle: 1.45, minDistance: 60, maxDistance: 3600, zoomToCursor: true, screenSpacePanning: false });
@@ -35,9 +35,10 @@ export function createScene(canvas, m, { onPick, onHover, onMove }) {
     const pos = new Float32Array(nx * nz * 3), col = new Float32Array(nx * nz * 3), idx = [];
     const parks = city.parks.map((p) => { const xs = p.p.filter((_, i) => i % 2 === 0), zs = p.p.filter((_, i) => i % 2); return { p: p.p, b: [Math.min(...xs), Math.max(...xs), Math.min(...zs), Math.max(...zs)] }; });
     const inPark = (x, z) => parks.some(({ p, b }) => { if (x < b[0] || x > b[1] || z < b[2] || z > b[3]) return false; let c = false; for (let i = 0, j = p.length - 2; i < p.length; j = i, i += 2) if ((p[i + 1] > z) !== (p[j + 1] > z) && x < (p[j] - p[i]) * (z - p[i + 1]) / (p[j + 1] - p[i + 1]) + p[i]) c = !c; return c; });
+    const still = C['city-sea'].clone().lerp(C['city-flood'], 0.35), lake = new Uint8Array(nx * nz); for (let i = 0; i < (city.lakes?.length || 0); i += 2) lake.fill(1, city.lakes[i], city.lakes[i] + city.lakes[i + 1]);
     for (let j = 0, k = 0; j < nz; j++) for (let i = 0; i < nx; i++, k++) {
       const x = x0 + i * cell, z = z0 + j * cell, h = terrain[k] / 100; pos.set([x, h, z], k * 3);
-      const c = h <= -3 ? C['city-sea'] : inPark(x, z) ? C['city-park'] : C['city-land']; col.set([c.r, c.g, c.b], k * 3);
+      const c = lake[k] ? still : h <= -3 ? C['city-sea'] : inPark(x, z) ? C['city-park'] : C['city-land']; col.set([c.r, c.g, c.b], k * 3);
       if (i < nx - 1 && j < nz - 1) idx.push(k, k + nx, k + 1, k + 1, k + nx, k + nx + 1);
     }
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.BufferAttribute(col, 3)); g.setIndex(idx); g.computeVertexNormals();
@@ -64,7 +65,7 @@ export function createScene(canvas, m, { onPick, onHover, onMove }) {
   // ---- buildings: one mesh, one colour range each
   const bRange = [], bPos = [], bNor = [];
   city.buildings.forEach((b) => {
-    const start = bPos.length / 3, lo = b.g - 4, hi = b.g + b.h;
+    const start = bPos.length / 3, lo = b.poly.reduce((a, q) => { for (let i = 0; i < q[0].length; i += 2) a = Math.min(a, height(q[0][i], q[0][i + 1]) - 1); return a; }, b.g - 4), hi = b.g + b.h;
     for (const poly of b.poly) {
       const rings = poly.map((r) => { const o = []; for (let i = 0; i < r.length; i += 2) o.push(new THREE.Vector2(r[i], r[i + 1])); return o; });
       rings.forEach((r, k) => { if (THREE.ShapeUtils.isClockWise(r) === (k === 0)) r.reverse(); });

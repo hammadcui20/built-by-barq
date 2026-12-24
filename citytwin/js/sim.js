@@ -3,7 +3,7 @@ export const IMPASSABLE = 0.3;     // metres of water that closes a street to ca
 export const HYDRANT_REACH = 150;  // metres of hose we assume from a hydrant
 export const ON_FOOT = 1.5;        // metres a second, a crew carrying hose into a block closed to vehicles
 export const CORDON = 50;          // metres cleared around a building fire
-const MINOR = new Set(['primary', 'secondary', 'tertiary', 'residential', 'unclassified', 'living_street']);
+const MINOR = new Set(['primary', 'secondary', 'tertiary', 'residential', 'unclassified', 'living_street', 'pedestrian']);
 
 export function prepare(city, terrain) {
   const { nx, nz, cell, x0, z0 } = city.grid;
@@ -31,7 +31,7 @@ export function prepare(city, terrain) {
   };
   const at = { b: city.buildings.map((b) => nearest(...b.c)) };
   for (const k of ['hydrant', 'fire']) at[k] = city.assets[k].map((o) => nearest(o.x, o.z));
-  // Substations that serve buildings. The subway's own traction substation does not.
+  // Substations that serve buildings. A subway's own traction substation does not.
   const grid = city.assets.substation.map((s, i) => ({ s, i })).filter(({ s }) => !/IRT/.test(s.n));
   const feeder = city.buildings.map((b) => grid.reduce((m, { s, i }) => { const d = Math.hypot(s.x - b.c[0], s.z - b.c[1]); return d < m.d ? { d, i } : m; }, { d: 1e9, i: -1 }).i);
   const segSamples = city.segs.map((s) => {
@@ -55,7 +55,7 @@ export function prepare(city, terrain) {
 
 /** For each cell, the lowest harbour level (cm) that lets water reach it: the highest ground on the easiest path in. */
 function spill(m) {
-  const { nx, terrain } = m, out = new Int16Array(terrain.length).fill(32767), buckets = Array.from({ length: 4600 }, () => []), at = (v) => v + 300;
+  const { nx, terrain } = m, out = new Int16Array(terrain.length).fill(32767), buckets = Array.from({ length: terrain.reduce((a, v) => Math.max(a, v), 0) + 301 }, () => []), at = (v) => v + 300;
   for (const c of m.sea) { out[c] = -300; buckets[0].push(c); }
   for (let k = 0; k < buckets.length; k++) for (let q = 0; q < buckets[k].length; q++) {
     const c = buckets[k][q]; if (at(out[c]) !== k) continue; const i = c % nx;
