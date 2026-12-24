@@ -11,7 +11,7 @@ const D = new URL('../data/', import.meta.url), n = (a) => a.filter(Boolean).len
 const read = (c) => { if (c.data) { const b = readFileSync(new URL('terrain.bin', D)); return [JSON.parse(readFileSync(new URL(c.data + '.json', D))), new Int16Array(b.buffer, b.byteOffset, b.length / 2)]; } const b = gunzipSync(readFileSync(new URL(c.id + '.bin.gz', D))); const city = JSON.parse(gunzipSync(readFileSync(new URL(c.id + '.json.gz', D)))); return [city, heightsOf(city, b.buffer.slice(b.byteOffset, b.byteOffset + b.length))]; };
 
 test('every city has its own id and link', () => { assert.equal(new Set(CITIES.map((c) => c.id)).size, CITIES.length); for (const c of CITIES) assert.match(c.id, /^[a-z-]+$/); });
-for (const c of CITIES) test(`${c.name}: data is sound and every simulation runs`, () => {
+for (const c of CITIES.filter((q) => !q.full)) test(`${c.name}: data is sound and every simulation runs`, () => {
   const [city, terrain] = read(c), { nx, nz } = city.grid; assert.equal(terrain.length, nx * nz);
   assert.ok(city.buildings.length > 200, `${city.buildings.length} buildings`); assert.ok(city.segs.length > (c.hills ? 15 : 200), `${city.segs.length} streets`); // a mountain town has few roads
   if (c.hills) { const top = terrain.reduce((a, v) => Math.max(a, v)); assert.ok(top > 30000 && top < 70000, `relief of ${top / 100} m`); }

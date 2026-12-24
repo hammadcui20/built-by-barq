@@ -1,0 +1,8 @@
+{
+  "islamabad": { "box": [72.93, 33.61, 73.16, 33.765], "at": [33.7065, 73.0665], "inside": "اسلام", "covers": "Every sector from D-12 to I-16, the Blue Area, Bani Gala, Rawal Lake and the Margalla foothills" },
+  "rawalpindi": { "box": [72.97, 33.53, 73.15, 33.655], "at": [33.5985, 73.0582], "outside": "اسلام", "covers": "The old city, Saddar, the cantonment, Satellite Town and Chaklala" },
+  "lahore": { "box": [74.24, 31.46, 74.40, 31.62], "at": [31.54, 74.32], "covers": "The Walled City, Gulberg, Model Town, the Cantonment and the Ravi" },
+  "karachi": { "box": [66.96, 24.79, 67.12, 24.93], "at": [24.86, 67.04], "covers": "The port, Saddar, Lyari, Clifton, Defence and Gulshan" },
+  "murree": { "box": [73.33, 33.86, 73.46, 33.96], "at": [33.9070, 73.3940], "covers": "The whole hill town, Kashmir Point, Pindi Point and the forest around them" },
+  "naran": { "box": [73.60, 34.86, 73.72, 34.95], "at": [34.9055, 73.6510], "covers": "The town, the Kunhar river and Lake Saif-ul-Malook" }
+}

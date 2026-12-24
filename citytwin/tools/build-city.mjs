@@ -22,7 +22,7 @@ async function outlinesIn(b) {
   for (const u of urls) { const f = await fetch(u, { headers }); if (!f.ok) throw new Error('outlines: HTTP ' + f.status); for await (const l of createInterface({ input: Readable.fromWeb(f.body).pipe(createGunzip()) })) { const m = /\[\s*(-?[\d.]+),\s*(-?[\d.]+)\]/.exec(l); if (m && +m[1] > b.w && +m[1] < b.e && +m[2] > b.s && +m[2] < b.n) out.push(JSON.parse(l).geometry.coordinates[0]); } }
   return out;
 }
-const wanted = process.argv.slice(2), list = CITIES.filter((c) => !c.nyc && (!wanted.length || wanted.includes(c.id))); let bad = 0;
+const wanted = process.argv.slice(2), list = CITIES.filter((c) => !c.nyc && !c.full && (!wanted.length || wanted.includes(c.id))); let bad = 0;
 for (const c of list) try {
   const osm = JSON.parse(await kept(`${c.id}.osm.json`, async () => JSON.stringify(await askMap(query(boxOf(c.at, c.size), c.river), headers, 90000))));
   const tile = async (t) => { const n = `dem_${t.join('_')}`; let sources = ''; const bytes = await kept(n + '.png', async () => { const r = await fetch(tileUrl(t), { headers }); if (!r.ok) throw new Error('HTTP ' + r.status); sources = r.headers.get('x-amz-meta-x-imagery-sources') || ''; await writeFile(new URL(n + '.txt', CACHE), sources); return Buffer.from(await r.arrayBuffer()); }); return { bytes, sources: sources || String(await readFile(new URL(n + '.txt', CACHE))) }; };
