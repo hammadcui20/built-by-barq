@@ -1,6 +1,6 @@
 // Which city this page shows, how its data arrives, and the dialog that changes it.
 import { CITIES } from './cities.js';
-import { buildPlace } from './build.js';
+import { buildPlace, heightsOf } from './build.js';
 
 const $ = (id) => document.getElementById(id), esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const STORE = 'citytwin-places-1', KEPT = 6;
@@ -36,12 +36,12 @@ const plain = async (u) => { const r = await fetch(u); if (!r.ok) throw new Erro
 export async function load(step) {
   if (spec.custom) {
     const c = await store(), [a, b] = c ? await Promise.all([c.match(slot(spec.id, 'city')), c.match(slot(spec.id, 'ground'))]) : [];
-    if (a && b) return { city: await a.json(), terrain: new Int16Array(await b.arrayBuffer()), storm: null };
+    if (a && b) { const city = await a.json(); return { city, terrain: heightsOf(city, await b.arrayBuffer()), storm: null }; }
     const { city, terrain } = await buildPlace(spec, { step }); if (city.buildings.length < 5 || city.segs.length < 5) throw Object.assign(new Error('almost nothing is mapped here'), { empty: true });
-    await keep(spec, city, terrain); return { city, terrain, storm: null };
+    await keep(spec, city, terrain); return { city, terrain: heightsOf(city, terrain.buffer), storm: null };
   }
   const old = spec.data, [city, ground, storm] = await Promise.all([old ? plain(`data/${old}.json`) : gz(`data/${spec.id}.json.gz`), old ? plain('data/terrain.bin') : gz(`data/${spec.id}.bin.gz`), spec.storm ? plain(`data/${spec.storm}.json`).then((r) => r.json()) : null]);
-  return { city: await city.json(), terrain: new Int16Array(await ground.arrayBuffer()), storm };
+  const made = await city.json(); return { city: made, terrain: heightsOf(made, await ground.arrayBuffer()), storm };
 }
 
 // ---- the dialog

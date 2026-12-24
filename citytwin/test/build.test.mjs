@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { deflateSync } from 'node:zlib';
-import { assemble, boxOf, isSurvey, metresOf, nameOf, png, speedOf, tilesOf } from '../js/build.js';
+import { assemble, boxOf, heightsOf, isSurvey, metresOf, nameOf, png, query, speedOf, tilesOf } from '../js/build.js';
 
 test('heights and speeds are read in the units people write them in', () => {
   assert.equal(metresOf('12'), 12); assert.equal(metresOf('12.5 m'), 12.5); assert.equal(metresOf('12,5'), 12.5); assert.ok(Math.abs(metresOf('40 ft') - 12.192) < 1e-9); assert.ok(Math.abs(metresOf(`40'6"`) - 12.3444) < 1e-9); assert.equal(metresOf('tall'), null); assert.equal(metresOf(undefined), null);
@@ -37,6 +37,20 @@ test('a river town measures its ground from the river, and an island stays dry',
 });
 test('ground that sits at the water line from space is flagged, from a survey it is not', () => { const sea = way(9, { natural: 'coastline' }, [-900, 300], [900, 300]); assert.equal(build([...town, sea], 0, false).city.water.unsure, true); assert.equal(build([...town, sea], 0, true).city.water.unsure, undefined); assert.equal(build([...town, sea], 20, false).city.water.unsure, undefined); });
 test('an empty answer does not crash', () => { const { city } = build([]); assert.equal(city.buildings.length, 0); assert.equal(city.segs.length, 0); });
+
+test('satellite-detected outlines fill gaps, never double a mapped building, and say what they are', () => {
+  const ring = (x, z, s) => [[x, z], [x + s, z], [x + s, z + s], [x, z + s], [x, z]].map((q) => { const g = pt(...q); return [g.lon, g.lat]; });
+  const { city } = assemble({ id: 't', name: 'Town', at }, { elements: town }, flat(20), true, [ring(-18, -38, 16), ring(-60, -80, 90), ring(200, 200, 20), ring(200, 200, 20), ring(900, 0, 20), ring(300, 300, 3)]);
+  const found = city.buildings.filter((b) => b.ai); assert.equal(found.length, 1); assert.equal(city.outlines, 1); assert.equal(found[0].he, 2); assert.ok(Math.hypot(found[0].c[0] - 210, found[0].c[1] - 210) < 1); assert.equal(city.heights.estimated, city.buildings.filter((b) => b.he === 2).length); assert.equal(build(town).city.outlines, undefined);
+});
+/** Ground that climbs `rise` metres for every tile pixel towards the south. */
+const slope = (rise) => { const t = tilesOf(B), y0 = Math.min(...t.map((q) => q[1])); return new Map(t.map(([x, y]) => { const out = new Uint8Array(256 * 256 * 3); for (let r = 0; r < 256; r++) { const v = 33768 + ((y - y0) * 256 + r) * rise, hi = v >> 8, lo = v & 255, f = Math.floor(v % 1 * 256); for (let c = 0; c < 256; c++) out.set([hi, lo, f], (r * 256 + c) * 3); } return [`${x},${y}`, { w: 256, bpp: 3, out }]; })); };
+test('mountains keep their full height, and a steep river mapped as a line is drawn but not flooded', () => {
+  const river = way(20, { waterway: 'river' }, [0, -900], [0, 900]), go = (spec, rise) => assemble({ id: 't', name: 'Town', at, ...spec }, { elements: [...town, river] }, slope(rise), false), tall = go({ hills: true, river: 30 }, 1.4), v = heightsOf(tall.city, tall.terrain.buffer), top = v.reduce((a, b) => Math.max(a, b)), real = 1600 / (40075016.7 * Math.cos(at[0] * Math.PI / 180) / 2 ** 23) * 1.4;
+  assert.ok(real > 400); assert.ok(Math.abs(top / 100 - real) < real * 0.05, `${top / 100} against ${real}`); assert.equal(tall.city.grid.scale, 2); assert.equal(tall.city.water, null); assert.ok(tall.city.fall > 300); assert.ok(tall.city.lakes.length > 0); assert.ok(!v.includes(-300));
+  const calm = go({ hills: true, river: 30 }, 0.004); assert.equal(calm.city.water.sea, false); assert.equal(calm.city.fall, undefined); const wide = calm.terrain.filter((q) => q === -300).length * 25 / 1600; assert.ok(wide > 25 && wide < 40, `${wide} m wide`); assert.equal(go({}, 0.004).city.water, null);
+});
+test('the river line is only asked for where it is needed', () => { assert.ok(!query(B).includes('"river"')); assert.ok(query(B, 30).includes('way["waterway"="river"];);out body geom;')); });
 
 test('the address chooses the city', async () => {
   globalThis.location = { search: '', origin: 'http://localhost' }; const { readPlace, keyFor, linkTo } = await import('../js/places.js');

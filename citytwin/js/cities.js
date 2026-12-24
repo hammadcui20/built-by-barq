@@ -1,5 +1,6 @@
 // Every city the picker offers. `at` is the centre of the modelled square; `size` is its side in metres (1,600 when absent).
 // To add one: add a line here, then run `node tools/build-city.mjs <id>`.
+// Where the map is thin: `outlines` fills missing buildings from satellite-detected outlines, `hills` keeps steep ground steep, `river` is the width in metres to draw a river mapped only as a line.
 export const CITIES = [
   { id: 'new-york', name: 'New York', area: 'Lower Manhattan', country: 'United States', at: [40.7065, -74.00875], word: 'harbour', data: 'lower-manhattan', storm: 'sandy',
     tide: { station: '8518750', name: 'the Battery' }, nyc: true, home: { p: [-1010, 800, 1480], t: [-70, 40, 30] },
@@ -16,6 +17,16 @@ export const CITIES = [
   { id: 'cairo', name: 'Cairo', area: 'Downtown and Zamalek', country: 'Egypt', at: [30.0475, 31.2325], word: 'river' },
   { id: 'lagos', name: 'Lagos', area: 'Lagos Island', country: 'Nigeria', at: [6.4515, 3.3925], word: 'lagoon' },
   { id: 'cape-town', name: 'Cape Town', area: 'Waterfront and Foreshore', country: 'South Africa', at: [-33.9135, 18.4235], word: 'sea' },
+  { id: 'karachi', name: 'Karachi', area: 'Saddar', country: 'Pakistan', at: [24.8580, 67.0235], word: 'harbour',
+    tries: [['close muhammad ali jinnah road', 'Close Muhammad Ali Jinnah Road'], ['burst the main under zaibunnisa street', 'Burst a main under Zaibunnisa Street'], ['close shahrah-e-liaquat', 'Close Shahrah-e-Liaquat']] },
+  { id: 'lahore', name: 'Lahore', area: 'Walled City', country: 'Pakistan', at: [31.5846, 74.3157], word: 'river', outlines: true },
+  { id: 'islamabad', name: 'Islamabad', area: 'Blue Area', country: 'Pakistan', at: [33.7065, 73.0665], word: 'lake', outlines: true,
+    tries: [['close jinnah avenue', 'Close Jinnah Avenue'], ['burst the main under faisal avenue', 'Burst a main under Faisal Avenue'], ['close shah abdul latif road', 'Close Shah Abdul Latif Road']] },
+  { id: 'rawalpindi', name: 'Rawalpindi', area: 'Saddar', country: 'Pakistan', at: [33.5985, 73.0582], word: 'river', outlines: true },
+  { id: 'murree', name: 'Murree', area: 'Mall Road', country: 'Pakistan', at: [33.9070, 73.3940], word: 'river', outlines: true, hills: true,
+    tries: [['close mall road', 'Close Mall Road'], ['burst the main under jinnah road', 'Burst a main under Jinnah Road'], ['close kashmir road', 'Close Kashmir Road']] },
+  { id: 'naran', name: 'Naran', area: 'Kaghan Valley', country: 'Pakistan', at: [34.9055, 73.6510], word: 'river', outlines: true, hills: true, river: 30,
+    tries: [['close babusar highway', 'Close Babusar Highway'], ['burst the main under mansehra-chilas highway', 'Burst a main under Mansehra-Chilas Highway'], ['close saif-ul-maluk road', 'Close Saif-ul-Maluk Road']] },
   { id: 'mumbai', name: 'Mumbai', area: 'Fort and Colaba', country: 'India', at: [18.9275, 72.8325], word: 'harbour' },
   { id: 'singapore', name: 'Singapore', area: 'Marina Bay', country: 'Singapore', at: [1.2845, 103.8525], word: 'bay' },
   { id: 'hong-kong', name: 'Hong Kong', area: 'Central', country: 'China', at: [22.2835, 114.1575], word: 'harbour' },
