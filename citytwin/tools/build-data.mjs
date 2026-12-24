@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Builds data/lower-manhattan.json, data/terrain.bin and data/sandy.json from public sources.
+// Builds data/sandy.json, and the small Lower Manhattan model the tests run on (test/fixtures), from public sources.
 // Usage: node tools/build-data.mjs [cacheDir]   (raw downloads are cached, delete the folder to refresh)
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { inflateSync } from 'node:zlib';
@@ -186,8 +186,8 @@ const sandy = { station: '8518750', name: 'The Battery', datum: 'NAVD88', start:
 sandy.peak = tide.data.reduce((m, d) => +d.v > m.v ? { v: +d.v, t: d.t } : m, { v: -9 });
 await mkdir(join(ROOT, 'data'), { recursive: true });
 await Promise.all([
-  writeFile(join(ROOT, 'data/lower-manhattan.json'), JSON.stringify(out)),
-  writeFile(join(ROOT, 'data/terrain.bin'), Buffer.from(grid.buffer)),
+  writeFile(join(ROOT, 'test/fixtures/lower-manhattan.json'), JSON.stringify(out)),
+  writeFile(join(ROOT, 'test/fixtures/terrain.bin'), Buffer.from(grid.buffer)),
   writeFile(join(ROOT, 'data/sandy.json'), JSON.stringify(sandy)),
 ]);
 const diff = buildings.filter((b) => !b.e).map((b) => ground(b.c[0], b.c[1]) - b.g).sort((a, b) => a - b), q = (f) => r2(diff[Math.floor(f * diff.length)]);

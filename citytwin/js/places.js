@@ -41,9 +41,7 @@ export async function load(step) {
     const { city, terrain } = await buildPlace(spec, { step }); if (city.buildings.length < 5 || city.segs.length < 5) throw Object.assign(new Error('almost nothing is mapped here'), { empty: true });
     await keep(spec, city, terrain); return { city, terrain: heightsOf(city, terrain.buffer), storm: null };
   }
-  if (spec.full) { const [a, b] = await Promise.all([gz(`data/${spec.id}.full.json.gz`).then((r) => r.json()), gz(`data/${spec.id}.full.bin.gz`).then((r) => r.arrayBuffer())]); step?.('city'); await new Promise((r) => setTimeout(r)); return { ...unpack(a, b), storm: null }; }
-  const old = spec.data, [city, ground, storm] = await Promise.all([old ? plain(`data/${old}.json`) : gz(`data/${spec.id}.json.gz`), old ? plain('data/terrain.bin') : gz(`data/${spec.id}.bin.gz`), spec.storm ? plain(`data/${spec.storm}.json`).then((r) => r.json()) : null]);
-  const made = await city.json(); return { city: made, terrain: heightsOf(made, await ground.arrayBuffer()), storm };
+  const [a, b, storm] = await Promise.all([gz(`data/${spec.id}.full.json.gz`).then((r) => r.json()), gz(`data/${spec.id}.full.bin.gz`).then((r) => r.arrayBuffer()), spec.storm ? plain(`data/${spec.storm}.json`).then((r) => r.json()) : null]); step?.('city'); await new Promise((r) => setTimeout(r)); return { ...unpack(a, b), storm };
 }
 
 // ---- the dialog
@@ -51,7 +49,7 @@ export function setupPicker() {
   const d = $('places'), say = (t) => { $('wherehelp').textContent = t; };
   $('placename').innerHTML = `<b>${esc(spec.name)}</b>${spec.area ? ` <span class="place__area">${esc(spec.area)}</span>` : ''}`; document.title = `CityTwin: ${fullName(spec)} in 3D`;
   const row = (s, sub) => `<li><a href="${esc(linkTo(s))}"${s.id === spec.id ? ' aria-current="page"' : ''}><b>${esc(s.name)}</b><span>${esc(sub)}</span></a></li>`;
-  const list = () => { $('cities').innerHTML = [...CITIES].sort((a, b) => !!b.full - !!a.full || a.name.localeCompare(b.name)).map((c) => row(c, c.area)).join(''); const mine = shelf(); $('mine').hidden = !mine.length; $('minelist').innerHTML = mine.map((p) => row({ ...p, custom: true }, p.at.map((v) => v.toFixed(2)).join(', '))).join(''); };
+  const list = () => { $('cities').innerHTML = [...CITIES].sort((a, b) => a.name.localeCompare(b.name)).map((c) => row(c, c.area)).join(''); const mine = shelf(); $('mine').hidden = !mine.length; $('minelist').innerHTML = mine.map((p) => row({ ...p, custom: true }, p.at.map((v) => v.toFixed(2)).join(', '))).join(''); };
   const open = () => { list(); $('foundlist').innerHTML = ''; say(''); d.showModal(); };
   $('place').onclick = open; $('placesshut').onclick = () => d.close(); d.onclick = (e) => { if (e.target === d) d.close(); };
   let busy = false;

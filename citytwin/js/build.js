@@ -1,4 +1,4 @@
-// Turns open map data into a city the model can run. The same code runs in the browser (any place you type) and in tools/build-city.mjs.
+// Turns open map data into a city the model can run. It runs in the browser, for any place you type.
 // Sources: OpenStreetMap through Overpass, and Terrain Tiles on AWS. No keys.
 export const CELL = 5, SIZE = 1600, WATER = -300;
 const LANDMIN = 50, ZOOM = 15, N2 = 2 ** ZOOM, TOPLAND = 32000;

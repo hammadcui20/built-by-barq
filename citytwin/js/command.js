@@ -4,7 +4,7 @@ const THINGS = { hospital: /hospital/, school: /school/, fire: /fire ?(station|h
 
 export function buildIndex(city, name) {
   const out = [], streets = new Map();
-  city.buildings.forEach((b, i) => (b.n || b.l || b.a) && out.push({ kind: 'building', i, label: name('building', i), key: norm([b.n, b.l, b.a].filter(Boolean).join(' ')), note: b.n && b.a ? b.a : 'Building', rank: b.n ? 2 : 1 }));
+  city.buildings.forEach((b, i) => (b.n || b.l || b.a) && !(city.whole && city.whole[i] !== i) && out.push({ kind: 'building', i, label: name('building', i), key: norm([b.n, b.l, b.a].filter(Boolean).join(' ')), note: b.n && b.a ? b.a : 'Building', rank: b.n ? 2 : 1 }));
   city.segs.forEach((s, i) => { if (s.n) (streets.get(s.n) || streets.set(s.n, []).get(s.n)).push(i); });
   for (const [n, segs] of streets) out.push({ kind: 'street', i: segs[segs.length >> 1], label: n, key: norm([n, city.segs[segs[0]].l_].filter(Boolean).join(' ')), note: 'Street', segs, rank: 3 });
   for (const [k, note] of [['fire', 'Fire station'], ['hospital', 'Hospital'], ['police', 'Police'], ['substation', 'Substation'], ['school', 'School'], ['subway', 'Subway or metro'], ['hydrant', 'Hydrant'], ['basin', 'Catch basin']]) city.assets[k].forEach((o, i) => out.push({ kind: k, i, label: o.n, key: norm([o.n, o.l].filter(Boolean).join(' ')), note, rank: k === 'hydrant' || k === 'basin' ? 0 : 2.5 }));
@@ -50,12 +50,14 @@ export function parse(text, index, most = TOP) {
 /** Things to try first in a city that has no hand-written list. Each one is checked against the parser, so none leads nowhere. */
 export function suggest(city, m, index, { word, most, fly }) {
   const out = [], by = new Map(), add = (cmd, label, ok) => { const x = parse(cmd, index, most); if (x && ok(x)) out.push([cmd, label]); return !!x && ok(x); };
-  if (city.water && !city.water.unsure) { let lv = 1; while (lv < most && m.wetAt.filter((w) => w < lv).length < Math.max(3, city.buildings.length * 0.04)) lv += 0.5; add(`raise the ${word} ${city.full ? 'by' : 'to'} ${lv} m`, `Raise the ${word} by ${lv} m`, (x) => x.do === 'level'); }
+  if (city.water && !city.water.unsure) { let lv = 1; while (lv < Math.min(most, city.full ? 4 : most) && m.wetAt.filter((w) => w < lv).length < Math.max(3, city.buildings.length * (city.full ? 0.01 : 0.04))) lv += 0.5; add(`raise the ${word} ${city.full ? 'by' : 'to'} ${lv} m`, `Raise the ${word} by ${lv} m`, (x) => x.do === 'level'); }
   city.segs.forEach((s) => { if (s.n && m.isMain(s)) by.set(s.n, (by.get(s.n) || 0) + s.l); });
   const streets = [...by].sort((a, b) => b[1] - a[1]).map((s) => s[0]), same = (n, d) => (x) => x.do === d && x.street?.label === n && !x.between; let k = 0;
   while (k < streets.length && !add(`close ${streets[k]}`, `Close ${streets[k]}`, same(streets[k], 'close'))) k++;
   for (k++; k < streets.length && !add(`burst the main under ${streets[k]}`, `Burst a main under ${streets[k]}`, same(streets[k], 'burst')); k++);
-  const load = city.assets.substation.map((s, i) => [i, m.feeder.filter((f) => f === i).length]).filter((q) => q[1]).sort((a, b) => b[1] - a[1]);
+  const fed = new Int32Array(city.assets.substation.length); for (const f of m.feeder) if (f >= 0) fed[f]++;
+  const load = [...fed].map((k, i) => [i, k]).filter((q) => q[1])
+    .filter((q) => !city.full || /substation|power|energy|switching|\bgrid\b/i.test(city.assets.substation[q[0]].n)).sort((a, b) => b[1] - a[1]);
   if (!load.some(([i]) => add(`cut power to ${city.assets.substation[i].n}`, `Take ${city.assets.substation[i].n.replace(/^Substation/, 'the substation')} offline`, (x) => x.do === 'down' && x.i === i))) (fly || []).some((i) => add(`fire at ${city.buildings[i].n}`, `Start a fire at ${city.buildings[i].n}`, (x) => x.do === 'fire' && x.i === i));
   return out;
 }

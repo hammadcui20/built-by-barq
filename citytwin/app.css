@@ -27,9 +27,9 @@ h2 { font-size: var(--text-md); max-width: none; } h3 { font-size: var(--text-xl
 
 .top { display: grid; grid-template-columns: auto max-content minmax(12rem, 30rem) minmax(0, 1fr); align-items: center; gap: var(--space-lg); min-height: 60px; padding: 0 var(--space-md); border-bottom: 1px solid var(--color-rule); position: relative; z-index: var(--z-sticky-nav); background: var(--color-paper); }
 .mark { display: inline-flex; align-items: center; gap: var(--space-xs); min-height: 44px; font-size: var(--text-md); text-decoration: none; white-space: nowrap; } .mark svg { color: var(--color-accent); }
-.place { font-size: var(--text-sm); font-variation-settings: "SHRP" 0; letter-spacing: 0; min-width: 0; }
+.place { max-width: none; font-size: var(--text-sm); font-variation-settings: "SHRP" 0; letter-spacing: 0; min-width: 0; }
 .place button { display: inline-flex; align-items: center; gap: var(--space-2xs); max-width: 100%; min-height: 44px; padding: 0 var(--space-xs); border: 0; border-radius: var(--radius-card); background: none; color: var(--color-ink); font: inherit; cursor: pointer; } .place button:hover { background: var(--color-paper-3); } .place button:active { background: var(--color-paper-2); } .place button svg { flex: none; color: var(--color-muted); }
-#placename { display: flex; gap: var(--space-xs); min-width: 0; max-width: 24rem; white-space: nowrap; } #placename b { font-weight: 400; } #placename b, .place__area { overflow: hidden; text-overflow: ellipsis; } .place__area { flex: 0 1000 auto; color: var(--color-muted); }
+#placename { display: flex; gap: var(--space-xs); min-width: 0; width: max-content; max-width: 24rem; white-space: nowrap; } #placename b { flex: none; font-weight: 400; } .place__area { overflow: hidden; text-overflow: ellipsis; } .place__area { flex: 0 1000 auto; color: var(--color-muted); }
 .cmd { position: relative; }
 .cmd input, .field input, .field textarea, select { width: 100%; min-height: 36px; padding: 0 var(--space-sm); border: 1px solid var(--color-muted); border-radius: var(--radius-card); background: var(--color-paper-2); color: var(--color-ink); outline: 2px solid transparent; outline-offset: -2px; }
 .cmd input::placeholder { color: var(--color-muted); opacity: 1; }

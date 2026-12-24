@@ -7,11 +7,12 @@ import { heightsOf } from '../js/build.js';
 import { prepare, impact, emptyScenario, routeTo } from '../js/sim.js';
 import { buildIndex, parse, suggest, search } from '../js/command.js';
 
-const D = new URL('../data/', import.meta.url), n = (a) => a.filter(Boolean).length;
-const read = (c) => { if (c.data) { const b = readFileSync(new URL('terrain.bin', D)); return [JSON.parse(readFileSync(new URL(c.data + '.json', D))), new Int16Array(b.buffer, b.byteOffset, b.length / 2)]; } const b = gunzipSync(readFileSync(new URL(c.id + '.bin.gz', D))); const city = JSON.parse(gunzipSync(readFileSync(new URL(c.id + '.json.gz', D)))); return [city, heightsOf(city, b.buffer.slice(b.byteOffset, b.byteOffset + b.length))]; };
+const D = new URL('./fixtures/', import.meta.url), n = (a) => a.filter(Boolean).length;
+const read = (c) => { const b = gunzipSync(readFileSync(new URL(c.id + '.bin.gz', D))); const city = JSON.parse(gunzipSync(readFileSync(new URL(c.id + '.json.gz', D)))); return [city, heightsOf(city, b.buffer.slice(b.byteOffset, b.byteOffset + b.length))]; };
 
 test('every city has its own id and link', () => { assert.equal(new Set(CITIES.map((c) => c.id)).size, CITIES.length); for (const c of CITIES) assert.match(c.id, /^[a-z-]+$/); });
-for (const c of CITIES.filter((q) => !q.full)) test(`${c.name}: data is sound and every simulation runs`, () => {
+// A 1.6 km square of Paris, as the browser builds it for any place typed into the picker.
+for (const c of [{ id: 'square', name: 'A typed place', at: [48.8548, 2.3475], word: 'river' }]) test(`${c.name}: data is sound and every simulation runs`, () => {
   const [city, terrain] = read(c), { nx, nz } = city.grid; assert.equal(terrain.length, nx * nz);
   assert.ok(city.buildings.length > 200, `${city.buildings.length} buildings`); assert.ok(city.segs.length > (c.hills ? 15 : 200), `${city.segs.length} streets`); // a mountain town has few roads
   if (c.hills) { const top = terrain.reduce((a, v) => Math.max(a, v)); assert.ok(top > 30000 && top < 70000, `relief of ${top / 100} m`); }
@@ -31,9 +32,4 @@ for (const c of CITIES.filter((q) => !q.full)) test(`${c.name}: data is sound an
   if (c.nyc) return; const ix = buildIndex(city, (k, i) => k === 'building' ? city.buildings[i].n || city.buildings[i].id : k === 'street' ? city.segs[i].n : city.assets[k][i].n);
   const tries = suggest(city, m, ix, { word: c.word, most: city.ground === 'survey' ? 5 : 10, fly: city.buildings.map((b, i) => b.n ? i : -1).filter((i) => i >= 0) }); assert.ok(tries.length >= 3, JSON.stringify(tries)); for (const [q] of tries) assert.ok(parse(q, ix, 10), q); for (const [q] of c.tries || []) { const r = parse(q, ix, 10); assert.ok(r && r.do !== 'miss', q); }
   assert.equal(tries.some((t) => /^raise/.test(t[0])), !!city.water && !city.water.unsure);
-});
-test('names are found without their accents and in their own script', () => {
-  const [rio] = read(CITIES.find((c) => c.id === 'rio-de-janeiro')), [tokyo] = read(CITIES.find((c) => c.id === 'tokyo')), ix = (c) => buildIndex(c, (k, i) => k === 'building' ? c.buildings[i].n || c.buildings[i].id : k === 'street' ? c.segs[i].n : c.assets[k][i].n);
-  const a = parse('close avenida presidente antonio carlos', ix(rio)); assert.equal(a.do, 'close'); assert.equal(a.street.label, 'Avenida Presidente Antônio Carlos');
-  const s = tokyo.segs.find((q) => q.l_ && q.n); assert.ok(s, 'no Japanese names kept'); assert.equal(search(ix(tokyo), s.l_).some((h) => h.label === s.n), true);
 });

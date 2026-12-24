@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { buildIndex, search, parse, between } from '../js/command.js';
-const city = JSON.parse(readFileSync(new URL('../data/lower-manhattan.json', import.meta.url)));
+const city = JSON.parse(readFileSync(new URL('./fixtures/lower-manhattan.json', import.meta.url)));
 const ix = buildIndex(city, (k, i) => k === 'building' ? city.buildings[i].n || city.buildings[i].a || city.buildings[i].id : k === 'street' ? city.segs[i].n : city.assets[k][i].n);
 const cases = [
   ['flood 3 m', { do: 'level', level: 3 }], ['flood the city to 10 ft', { do: 'level', level: 3.05 }], ['raise the water level to 2.5 metres', { do: 'level', level: 2.5 }], ['flood sandy peak', { do: 'peak' }], ['replay sandy', { do: 'sandy' }],

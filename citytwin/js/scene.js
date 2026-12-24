@@ -75,21 +75,22 @@ export function createScene(canvas, m, { onPick, onHover, onMove, home }) {
   };
   {
     const T = full ? 50 : 80, step = lite && full ? 2 : 1, quads = new Map(), floor = Math.min(-40, terrain.reduce((a, v) => Math.min(a, v), 1e9) / 100 - (full ? 260 : 40));
-    const at = (i, j) => terrain[Math.max(0, Math.min(nz - 1, j)) * nx + Math.max(0, Math.min(nx - 1, i))] / 100;
+    const top = (c) => full && terrain[c] <= -300 ? -0.5 : terrain[c] / 100; // a whole city paints its sea from the mapped shore, so the bed is drawn just below the surface
+    const at = (i, j) => top(Math.max(0, Math.min(nz - 1, j)) * nx + Math.max(0, Math.min(nx - 1, i)));
     for (let J = 0; J < nz - 1; J += T) for (let I = 0; I < nx - 1; I += T) {
       const is = [], js = []; for (let i = I; i < Math.min(I + T, nx - 1); i += step) is.push(i); is.push(Math.min(I + T, nx - 1)); for (let j = J; j < Math.min(J + T, nz - 1); j += step) js.push(j); js.push(Math.min(J + T, nz - 1));
       const w = is.length, h = js.length, pos = new Float32Array(w * h * 3), nor = new Int8Array(w * h * 4), uv = new Float32Array(w * h * 2), flow = new Float32Array(w * h * 2); let k = 0, damp = false;
-      for (const j of js) for (const i of is) { const c = j * nx + i, x = x0 + i * cell, z = z0 + j * cell, a = at(i - 1, j) - at(i + 1, j), b = at(i, j - 1) - at(i, j + 1), l = Math.hypot(a, 2 * cell, b); pos.set([x, terrain[c] / 100, z], k * 3); nor.set([a / l * 127, 2 * cell / l * 127, b / l * 127], k * 4); uv.set([(x - x0) / wide, (z - z0) / deep], k * 2); const need = Math.min(99, m.spill[c] / 100); if (need < 12) damp = true; flow.set([m.drain[c] / 100, need], k * 2); k++; }
+      for (const j of js) for (const i of is) { const c = j * nx + i, x = x0 + i * cell, z = z0 + j * cell, a = at(i - 1, j) - at(i + 1, j), b = at(i, j - 1) - at(i, j + 1), l = Math.hypot(a, 2 * cell, b); pos.set([x, top(c), z], k * 3); nor.set([a / l * 127, 2 * cell / l * 127, b / l * 127], k * 4); uv.set([(x - x0) / wide, (z - z0) / deep], k * 2); const need = Math.min(99, m.spill[c] / 100); if (need < 12) damp = true; flow.set([m.drain[c] / 100, need], k * 2); k++; }
       const key = w + 'x' + h; if (!quads.has(key)) { const ix = new Uint16Array((w - 1) * (h - 1) * 6); let q = 0; for (let j = 0; j < h - 1; j++) for (let i = 0; i < w - 1; i++) { const a = j * w + i; ix.set([a, a + w, a + 1, a + 1, a + w, a + w + 1], q); q += 6; } quads.set(key, new THREE.BufferAttribute(ix, 1)); }
       const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.BufferAttribute(nor, 4, true)); g.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); g.setAttribute('flow', new THREE.BufferAttribute(flow, 2)); g.setIndex(quads.get(key));
       const tile = new THREE.Mesh(g, gMat); tile.receiveShadow = true; ground.add(tile); if (damp) { const s = new THREE.Mesh(g, wMat); s.renderOrder = 2; s.receiveShadow = true; water.add(s); }
     }
     // The cut sides, so the model reads as a block lifted out of the ground.
-    const side = [], edge = (a, b) => { const p = (c) => [x0 + c % nx * cell, terrain[c] / 100, z0 + Math.floor(c / nx) * cell], A = p(a), D = p(b); side.push(...A, A[0], floor, A[2], ...D, ...D, A[0], floor, A[2], D[0], floor, D[2]); };
+    const side = [], edge = (a, b) => { const p = (c) => [x0 + c % nx * cell, top(c), z0 + Math.floor(c / nx) * cell], A = p(a), D = p(b); side.push(...A, A[0], floor, A[2], ...D, ...D, A[0], floor, A[2], D[0], floor, D[2]); };
     for (let i = 0; i < nx - 1; i++) { edge(i + 1, i); edge((nz - 1) * nx + i, (nz - 1) * nx + i + 1); } for (let j = 0; j < nz - 1; j++) { edge(j * nx, (j + 1) * nx); edge((j + 1) * nx + nx - 1, j * nx + nx - 1); }
     const sg = new THREE.BufferGeometry(); sg.setAttribute('position', new THREE.Float32BufferAttribute(side, 3)); sg.computeVertexNormals(); scene.add(new THREE.Mesh(sg, new THREE.MeshLambertMaterial({ color: C['city-plinth'], side: THREE.DoubleSide })));
   }
-  function setWater(level) { U.level.value = level; water.visible = level > 0 || m.sea.length > 0; draw(); }
+  function setWater(level) { U.level.value = level; water.visible = level > 0 || (!full && m.sea.length > 0); draw(); }
 
   // ---- paint: one texel per building and per street, so recolouring a whole city is one small upload
   const sheet = (n) => { const w = 1024, h = Math.max(1, Math.ceil(n / w)), px = new Uint32Array(w * h).fill(0xffffffff), t = new THREE.DataTexture(new Uint8Array(px.buffer), w, h); t.colorSpace = THREE.SRGBColorSpace; t.needsUpdate = true; return { px, t }; };
@@ -108,7 +109,7 @@ export function createScene(canvas, m, { onPick, onHover, onMove, home }) {
   function raise(list) {
     const pos = [], ids = [], feet = [], ix = []; let cx = 0, cz = 0, base = 1e9; for (const i of list) { const c = B[i].c; cx += c[0]; cz += c[1]; base = Math.min(base, B[i].g); } cx = Math.round(cx / list.length); cz = Math.round(cz / list.length); base = Math.round(base);
     for (const i of list) {
-      const b = B[i], sh = city.shapes?.get(i), lift = sh?.lift || 0, g = b.g, lo = lift ? g + lift : Math.min(foot(b), g) - 1, hi = g + b.h, f = Math.round((g - base) * 10), put = (x, y, z) => { pos.push(Math.round((x - cx) * 10), Math.round((y - base) * 10), Math.round((z - cz) * 10)); ids.push(i); feet.push(f); return ids.length - 1; };
+      const b = B[i], sh = city.shapes?.get(i); if (sh?.part === 2) continue; const lift = sh?.lift || 0, g = b.g, lo = lift ? g + lift : Math.min(foot(b), g) - 1, hi = g + b.h, f = Math.round((g - base) * 10), put = (x, y, z) => { pos.push(Math.round((x - cx) * 10), Math.round((y - base) * 10), Math.round((z - cz) * 10)); ids.push(i); feet.push(f); return ids.length - 1; };
       for (const poly of b.poly) {
         const rings = poly.map((r, k) => { let a = 0; for (let p = 0, q = r.length - 2; p < r.length; q = p, p += 2) a += r[q] * r[p + 1] - r[p] * r[q + 1]; if (a < 0 === (k === 0)) { const o = []; for (let p = r.length - 2; p >= 0; p -= 2) o.push(r[p], r[p + 1]); return o; } return r; });
         let top = () => hi; if (sh?.roof === 2 && sh.rise) { const a = sh.turn * Math.PI / 180, ux = Math.sin(a), uz = -Math.cos(a), r = rings[0]; let p0 = 1e9, p1 = -1e9; for (let p = 0; p < r.length; p += 2) { const v = r[p] * ux + r[p + 1] * uz; p0 = Math.min(p0, v); p1 = Math.max(p1, v); } top = (x, z) => hi - sh.rise * (x * ux + z * uz - p0) / (p1 - p0 || 1); } else if (sh?.roof === 1 && sh.rise) top = () => hi - sh.rise;
@@ -128,15 +129,21 @@ export function createScene(canvas, m, { onPick, onHover, onMove, home }) {
 
   // ---- streets and mains: ribbons laid on the ground
   const roads = { big: new THREE.Group(), small: new THREE.Group(), path: new THREE.Group() }, pipes = new THREE.Group(); pipes.visible = false; scene.add(...Object.values(roads), pipes);
-  const REACH = full ? 14 : 8, ramp = (s, d) => s.lv > 0 ? full ? 6 * Math.min(1, Math.min(d, s.l - d) / 45 + 0.15) : 4 : 0;
+  // A bridge runs from bank to bank: its deck joins the ground at the two ends in a line, instead of dipping to the water.
+  const deck = new Map(); if (full) {
+    const by = new Map(), fixed = new Set(); city.segs.forEach((s, i) => { if (s.lv > 0) for (const [n, o] of [[s.a, s.b], [s.b, s.a]]) (by.get(n) || by.set(n, []).get(n)).push([o, 1 / Math.max(1, s.l), i]); });
+    for (const [n, l] of by) { const s = city.segs[l[0][2]], e = s.a === n ? 0 : s.p.length - 2; deck.set(n, height(s.p[e], s.p[e + 1])); if (m.adj[n].some(([, j]) => city.segs[j].lv <= 0)) fixed.add(n); }
+    const free = [...by.keys()].filter((n) => !fixed.has(n)); for (let k = 0; k < 300; k++) { let far = 0; for (const n of k % 2 ? free : free.reverse()) { let y = 0, w = 0; for (const [o, g] of by.get(n)) { y += deck.get(o) * g; w += g; } y /= w; far = Math.max(far, Math.abs(y - deck.get(n))); deck.set(n, y); } if (far < 0.02) break; }
+  }
+  const REACH = full ? 14 : 8, ramp = (s, d, y) => { if (s.lv <= 0) return 0; if (!full) return 4; const t = d / s.l; return Math.max(6 * Math.min(1, Math.min(d, s.l - d) / 45 + 0.15), deck.get(s.a) * (1 - t) + deck.get(s.b) * t - y); };
   function spread(p, w, lift, up = () => 0, least = -1e9) {
     const pts = []; let run = 0; for (let k = 2; k < p.length; k += 2) { const ax = p[k - 2], az = p[k - 1], dx = p[k] - ax, dz = p[k + 1] - az, l = Math.hypot(dx, dz), n = Math.max(1, Math.ceil(l / REACH)); for (let q = k === 2 ? 0 : 1; q <= n; q++) pts.push([ax + dx * q / n, az + dz * q / n, run + l * q / n]); run += l; }
-    return pts.map((p, i) => { const a = pts[Math.max(0, i - 1)], b = pts[Math.min(pts.length - 1, i + 1)], dx = b[0] - a[0], dz = b[1] - a[1], l = Math.hypot(dx, dz) || 1, ox = -dz / l * w / 2, oz = dx / l * w / 2, y = Math.max(height(p[0] + ox, p[1] + oz), height(p[0], p[1]), height(p[0] - ox, p[1] - oz), least) + lift + up(p[2]); return [p[0] + ox, y, p[1] + oz, p[0] - ox, y, p[1] - oz]; });
+    return pts.map((p, i) => { const a = pts[Math.max(0, i - 1)], b = pts[Math.min(pts.length - 1, i + 1)], dx = b[0] - a[0], dz = b[1] - a[1], l = Math.hypot(dx, dz) || 1, ox = -dz / l * w / 2, oz = dx / l * w / 2, y = Math.max(height(p[0] + ox, p[1] + oz), height(p[0], p[1]), height(p[0] - ox, p[1] - oz), least), h = y + lift + up(p[2], y); return [p[0] + ox, h, p[1] + oz, p[0] - ox, h, p[1] - oz]; });
   }
   function ribbons(group, mat, wide, lift, ok) {
     const T = full ? 2000 : 1e6, by = new Map(); city.segs.forEach((s, i) => { if (!ok(s)) return; const k = Math.floor(s.p[0] / T) + ',' + Math.floor(s.p[1] / T); (by.get(k) || by.set(k, []).get(k)).push(i); });
     for (const list of by.values()) {
-      const pos = [], ids = [], ix = []; for (const i of list) { const s = city.segs[i], L = spread(s.p, wide(s), lift, (d) => ramp(s, d), full ? -1e9 : s.lv > 0 ? 6 : 0.4), v = ids.length; for (const q of L) { pos.push(...q); ids.push(i, i); } for (let k = 0; k < L.length - 1; k++) { const a = v + k * 2; ix.push(a, a + 2, a + 1, a + 1, a + 2, a + 3); } }
+      const pos = [], ids = [], ix = []; for (const i of list) { const s = city.segs[i], L = spread(s.p, wide(s), lift, (d, y) => ramp(s, d, y), full ? -1e9 : s.lv > 0 ? 6 : 0.4), v = ids.length; for (const q of L) { pos.push(...q); ids.push(i, i); } for (let k = 0; k < L.length - 1; k++) { const a = v + k * 2; ix.push(a, a + 2, a + 1, a + 1, a + 2, a + 3); } }
       const g = new THREE.BufferGeometry(), nor = new Int8Array(ids.length * 4); for (let k = 1; k < nor.length; k += 4) nor[k] = 127; g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.BufferAttribute(nor, 4, true)); g.setAttribute('bid', new THREE.Float32BufferAttribute(ids, 1)); g.setIndex(ids.length > 65535 ? new THREE.Uint32BufferAttribute(ix, 1) : new THREE.Uint16BufferAttribute(ix, 1));
       const o = new THREE.Mesh(g, mat); o.receiveShadow = true; group.add(o);
     }
@@ -150,7 +157,7 @@ export function createScene(canvas, m, { onPick, onHover, onMove, home }) {
   // ---- lines over the city: what an event did to the streets, a route, a measurement
   const flat = (o) => new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, depthTest: false, transparent: true, opacity: o }), oMesh = new THREE.Mesh(new THREE.BufferGeometry(), flat(0.85)); oMesh.renderOrder = 8; oMesh.frustumCulled = false; oMesh.visible = false; scene.add(oMesh);
   const band = (list) => { const pos = [], col = [], ix = []; for (const { L, c } of list) { const v = col.length / 3; for (const q of L) { pos.push(...q); col.push(c.r, c.g, c.b, c.r, c.g, c.b); } for (let k = 0; k < L.length - 1; k++) { const a = v + k * 2; ix.push(a, a + 2, a + 1, a + 1, a + 2, a + 3); } } const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.setIndex(ix); return g; };
-  function overlay(list) { oMesh.visible = list.length > 0; oMesh.geometry.dispose(); if (list.length) oMesh.geometry = band(list.map(([i, c]) => ({ L: spread(city.segs[i].p, Math.max(city.segs[i].w, 6), 1.5, (d) => ramp(city.segs[i], d)), c }))); }
+  function overlay(list) { oMesh.visible = list.length > 0; oMesh.geometry.dispose(); if (list.length) oMesh.geometry = band(list.map(([i, c]) => ({ L: spread(city.segs[i].p, Math.max(city.segs[i].w, 6), 1.5, (d, y) => ramp(city.segs[i], d, y)), c }))); }
   const drawn = new Map(); // id -> { pts, colour, mesh, w }
   function line(id, pts, colour, thick = 1) { const old = drawn.get(id); if (old) { scene.remove(old.mesh); old.mesh.geometry.dispose(); drawn.delete(id); } if (pts?.length > 1) { const mesh = new THREE.Mesh(new THREE.BufferGeometry(), flat(0.95)); mesh.renderOrder = 9; mesh.frustumCulled = false; scene.add(mesh); drawn.set(id, { p: pts.flat(), colour, mesh, w: 0, thick }); } draw(); }
   const span = () => eye ? 60 : camera.position.distanceTo(controls.target);
@@ -187,7 +194,7 @@ export function createScene(canvas, m, { onPick, onHover, onMove, home }) {
   function drop() { const t = eye ? camera.position : controls.target, R = Math.max(500, Math.min(3500, span() * 0.9)), near = []; city.segs.forEach((s, i) => { if (s.v > 0 && s.lv >= 0 && s.k !== 'pedestrian' && s.k !== 'service' && Math.hypot(s.p[0] - t.x, s.p[1] - t.z) < R) for (let k = 0; k < (BIG.has(s.k) ? 4 : 1); k++) near.push(i); }); cars = near.length ? { x: t.x, z: t.z, R, near, l: Array.from({ length: CARS }, () => { const i = near[Math.floor(Math.random() * near.length)], s = city.segs[i]; return { i, d: Math.random() * s.l, w: s.o || Math.random() < 0.5 ? 1 : -1 }; }) } : { x: t.x, z: t.z, R, near, l: [] }; }
   function drive(now) {
     const dt = Math.min(0.1, (now - clock0) / 1000); clock0 = now; const t = eye ? camera.position : controls.target; if (!cars || Math.hypot(t.x - cars.x, t.z - cars.z) > cars.R * 0.5 || span() * 0.9 < cars.R * 0.4 || Math.min(3500, span() * 0.9) > cars.R * 1.8) drop(); const big = Math.max(1, Math.min(7, span() / 420));
-    cars.l.forEach((c, n) => { let s = city.segs[c.i]; c.d += dt * s.v / 3.6; if (c.d > s.l) { const end = c.w > 0 ? s.b : s.a, next = m.adj[end].filter(([, j]) => { const q = city.segs[j]; return j !== c.i && q.v > 0 && q.lv >= 0 && q.k !== 'service' && q.k !== 'pedestrian' && !(q.o && q.a !== end); }); if (next.length) { const [, j] = next[Math.floor(Math.random() * next.length)]; c.i = j; c.w = city.segs[j].a === end ? 1 : -1; } else { c.i = cars.near[Math.floor(Math.random() * cars.near.length)]; c.w = 1; } c.d = 0; s = city.segs[c.i]; } const { p, r } = lane(c.i), at = c.w > 0 ? c.d : s.l - c.d; let k = 1; while (k < r.length - 1 && r[k] < at) k++; const f = Math.max(0, Math.min(1, (at - r[k - 1]) / (r[k] - r[k - 1] || 1))), dx = (p[k * 2] - p[k * 2 - 2]) * c.w, dz = (p[k * 2 + 1] - p[k * 2 - 1]) * c.w, l = Math.hypot(dx, dz) || 1, off = s.o ? 0 : s.w / 4, x = p[k * 2 - 2] + (p[k * 2] - p[k * 2 - 2]) * f + dz / l * off, z = p[k * 2 - 1] + (p[k * 2 + 1] - p[k * 2 - 1]) * f - dx / l * off; M4.compose(ONE.set(x, height(x, z) + 0.6 + ramp(s, at), z), Q4.setFromAxisAngle(UP, Math.atan2(dx, dz)), new THREE.Vector3(big, big, big)); carMesh.setMatrixAt(n, M4); });
+    cars.l.forEach((c, n) => { let s = city.segs[c.i]; c.d += dt * s.v / 3.6; if (c.d > s.l) { const end = c.w > 0 ? s.b : s.a, next = m.adj[end].filter(([, j]) => { const q = city.segs[j]; return j !== c.i && q.v > 0 && q.lv >= 0 && q.k !== 'service' && q.k !== 'pedestrian' && !(q.o && q.a !== end); }); if (next.length) { const [, j] = next[Math.floor(Math.random() * next.length)]; c.i = j; c.w = city.segs[j].a === end ? 1 : -1; } else { c.i = cars.near[Math.floor(Math.random() * cars.near.length)]; c.w = 1; } c.d = 0; s = city.segs[c.i]; } const { p, r } = lane(c.i), at = c.w > 0 ? c.d : s.l - c.d; let k = 1; while (k < r.length - 1 && r[k] < at) k++; const f = Math.max(0, Math.min(1, (at - r[k - 1]) / (r[k] - r[k - 1] || 1))), dx = (p[k * 2] - p[k * 2 - 2]) * c.w, dz = (p[k * 2 + 1] - p[k * 2 - 1]) * c.w, l = Math.hypot(dx, dz) || 1, off = s.o ? 0 : s.w / 4, x = p[k * 2 - 2] + (p[k * 2] - p[k * 2 - 2]) * f + dz / l * off, z = p[k * 2 - 1] + (p[k * 2 + 1] - p[k * 2 - 1]) * f - dx / l * off; const y = height(x, z); M4.compose(ONE.set(x, y + 0.6 + ramp(s, at, y), z), Q4.setFromAxisAngle(UP, Math.atan2(dx, dz)), new THREE.Vector3(big, big, big)); carMesh.setMatrixAt(n, M4); });
     carMesh.count = cars.l.length; carMesh.instanceMatrix.needsUpdate = true;
   }
 
@@ -220,9 +227,9 @@ export function createScene(canvas, m, { onPick, onHover, onMove, home }) {
   }
   const inside = (r, x, z) => { let c = false; for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) if ((r[i + 1] > z) !== (r[j + 1] > z) && x < (r[j] - r[i]) * (z - r[i + 1]) / (r[j + 1] - r[i + 1]) + r[i]) c = !c; return c; };
   const within = (b, x, z) => b.poly.some((q) => inside(q[0], x, z) && !q.slice(1).some((h) => inside(h, x, z)));
-  const standing = (x, z) => { const u = Math.floor((x - x0) / S), v = Math.floor((z - z0) / S); if (u < 0 || v < 0 || u >= gx || v >= gz) return -1; for (let k = start[v * gx + u]; k < start[v * gx + u + 1]; k++) if (within(B[member[k]], x, z)) return member[k]; return -1; };
+  const standing = (x, z) => { const u = Math.floor((x - x0) / S), v = Math.floor((z - z0) / S); if (u < 0 || v < 0 || u >= gx || v >= gz) return -1; for (let k = start[v * gx + u]; k < start[v * gx + u + 1]; k++) if (within(B[member[k]], x, z)) return city.whole ? city.whole[member[k]] : member[k]; return -1; };
   function hitBuilding(i, o, d, best) {
-    const b = B[i], sh = city.shapes?.get(i), hi = b.g + b.h, lo = sh?.lift ? b.g + sh.lift : b.g - 25; let t = best; if (d.y < 0) { const q = (hi - o.y) / d.y; if (q > 0 && q < t && within(b, o.x + d.x * q, o.z + d.z * q)) t = q; }
+    const b = B[i], sh = city.shapes?.get(i); if (sh?.part === 2) return best; const hi = b.g + b.h, lo = sh?.lift ? b.g + sh.lift : b.g - 25; let t = best; if (d.y < 0) { const q = (hi - o.y) / d.y; if (q > 0 && q < t && within(b, o.x + d.x * q, o.z + d.z * q)) t = q; }
     for (const poly of b.poly) for (const r of poly) for (let k = 0, j = r.length - 2; k < r.length; j = k, k += 2) { const ex = r[k] - r[j], ez = r[k + 1] - r[j + 1], den = d.x * ez - d.z * ex; if (Math.abs(den) < 1e-12) continue; const wx = r[j] - o.x, wz = r[j + 1] - o.z, q = (wx * ez - wz * ex) / den, u = (wx * d.z - wz * d.x) / den; if (q > 0 && q < t && u >= 0 && u <= 1) { const y = o.y + d.y * q; if (y >= lo && y <= hi) t = q; } } return t;
   }
   /** First thing along a ray: { t, i } for a building, { t } for the ground, null for the sky. */
@@ -233,7 +240,7 @@ export function createScene(canvas, m, { onPick, onHover, onMove, home }) {
     while (u >= 0 && v >= 0 && u < gx && v < gz && t < lim) {
       const tu = next(o.x, d.x, u, su, x0), tv = next(o.z, d.z, v, sv, z0), out = Math.min(tu, tv, lim); let best = out + 1e-6, who = -1; if (built.visible) for (let k = start[v * gx + u]; k < start[v * gx + u + 1]; k++) { const q = hitBuilding(member[k], o, d, best); if (q < best) { best = q; who = member[k]; } }
       const n = Math.max(1, Math.ceil((Math.min(best, out) - last) / 15)), len = (Math.min(best, out) - last) / n; let a = last; for (let k = 1; k <= n; k++) { const q = last + len * k; if (o.y + d.y * q < height(o.x + d.x * q, o.z + d.z * q)) { let lo = a, hi = q; for (let r = 0; r < 14; r++) { const c = (lo + hi) / 2; if (o.y + d.y * c < height(o.x + d.x * c, o.z + d.z * c)) hi = c; else lo = c; } if (hi < best - 0.02) return { t: hi, i: -1 }; } a = q; }
-      if (who >= 0) return { t: best, i: who }; last = t = out; if (tu < tv) u += su; else v += sv;
+      if (who >= 0) return { t: best, i: city.whole ? city.whole[who] : who }; last = t = out; if (tu < tv) u += su; else v += sv;
     }
     return null;
   }

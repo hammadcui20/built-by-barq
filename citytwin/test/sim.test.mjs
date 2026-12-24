@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { prepare, flood, impact, respond, routeTo, emptyScenario } from '../js/sim.js';
-const D = new URL('../data/', import.meta.url), city = JSON.parse(readFileSync(new URL('lower-manhattan.json', D))), tb = readFileSync(new URL('terrain.bin', D));
+const D = new URL('../data/', import.meta.url), T = new URL('./fixtures/', import.meta.url), city = JSON.parse(readFileSync(new URL('lower-manhattan.json', T))), tb = readFileSync(new URL('terrain.bin', T));
 const sandy = JSON.parse(readFileSync(new URL('sandy.json', D)));
 const m = prepare(city, new Int16Array(tb.buffer, tb.byteOffset, tb.length / 2)), n = (a) => a.filter(Boolean).length;
 const sc = (o) => Object.assign(emptyScenario(), o);

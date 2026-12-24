@@ -41,7 +41,7 @@ export function setupExplore({ view, m, city, spec, name, esc, num, plural, cloc
 
   // ---- tour
   let tour = null; const rest = () => { clearTimeout(tour?.t); view.turn(false); tour = null; if ($('tour')) $('tour').textContent = 'Start the tour'; };
-  function visit(i, turning) { const s = stops[i], y = view.height(s.x, s.z); if (view.eye) leave(); view.focus(s.x, y + 10, s.z, s.size, 0.62); $('stopnote').textContent = s.note; document.querySelectorAll('[data-stop]').forEach((b) => { b.toggleAttribute('aria-current', +b.dataset.stop === i); }); if (turning) { tour = { i, t: setTimeout(() => { if (i + 1 < stops.length) visit(i + 1, true); else rest(); }, 11000) }; setTimeout(() => { if (tour?.i === i) view.turn(true, (on) => { if (!on) rest(); }); }, 3400); $('tour').textContent = 'Stop the tour'; } }
+  function visit(i, turning) { const s = stops[i], y = view.height(s.x, s.z), b = view.standing(s.x, s.z), h = b < 0 ? 0 : city.buildings[b].h; if (view.eye) leave(); view.focus(s.x, y + Math.max(10, h * 0.42), s.z, Math.max(s.size, h * 1.9), 0.62); $('stopnote').textContent = s.note; document.querySelectorAll('[data-stop]').forEach((b) => { b.toggleAttribute('aria-current', +b.dataset.stop === i); }); if (turning) { tour = { i, t: setTimeout(() => { if (i + 1 < stops.length) visit(i + 1, true); else rest(); }, 11000) }; setTimeout(() => { if (tour?.i === i) view.turn(true, (on) => { if (!on) rest(); }); }, 3400); $('tour').textContent = 'Stop the tour'; } }
   if ($('tour')) $('tour').onclick = () => tour ? rest() : visit(0, true); document.querySelectorAll('[data-stop]').forEach((b) => { b.onclick = () => { rest(); visit(+b.dataset.stop); }; });
 
   // ---- sun
@@ -77,8 +77,8 @@ export function setupExplore({ view, m, city, spec, name, esc, num, plural, cloc
     const lim = +$('reachmin').value, mode = modeOf('reachmode'); $('reachmin-o').textContent = `${lim} min`; mark();
     if (!reach.at) { reach.secs = null; $('reachout').innerHTML = ''; repaint(); return; }
     const r = travel(m, reach.at.x, reach.at.z, mode, blocked()), t = m.at.b.map((b) => arrive(m, r, b)), n = (l) => l.filter((o) => { const q = m.near(o.x, o.z, (s) => s.k !== 'motorway' && s.k !== 'trunk', 400); return arrive(m, r, q) <= lim * 60; }).length, a = city.assets, G = city.places || {};
-    reach.secs = t; const k = t.reduce((s, v) => s + (v <= lim * 60), 0);
-    $('reachout').innerHTML = facts([['From', called(reach.at)], ['Buildings', `${num(k)} of ${num(t.length)}`], ...[[a.hospital, 'Hospitals'], [a.school, 'Schools'], [G.food, 'Food and drink'], [G.shop, 'Shops'], [G.faith, 'Places of worship']].filter((q) => q[0]?.length).map(([l, w]) => [w, num(n(l))])]); repaint();
+    reach.secs = t; const own = (i) => !city.whole || city.whole[i] === i, k = t.reduce((s, v, i) => s + (v <= lim * 60 && own(i)), 0), all = t.reduce((s, v, i) => s + own(i), 0);
+    $('reachout').innerHTML = facts([['From', called(reach.at)], ['Buildings', `${num(k)} of ${num(all)}`], ...[[a.hospital, 'Hospitals'], [a.school, 'Schools'], [G.food, 'Food and drink'], [G.shop, 'Shops'], [G.faith, 'Places of worship']].filter((q) => q[0]?.length).map(([l, w]) => [w, num(n(l))])]); repaint();
   }
   const cuts = () => [0.25, 0.5, 0.75, 1].map((f) => Math.round(+$('reachmin').value * f));
   const shade = () => { if (!reach.secs) return null; const [a, b, c, d] = cuts().map((v) => v * 60); return (i) => { const t = reach.secs[i]; return t <= a ? C['ramp-5'] : t <= b ? C['ramp-4'] : t <= c ? C['ramp-3'] : t <= d ? C['ramp-2'] : C.unknown; }; };

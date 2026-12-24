@@ -49,7 +49,7 @@ export function prepare(city, terrain) {
   for (const k of ['hydrant', 'fire']) at[k] = city.assets[k].map((o) => nearest(o.x, o.z));
   // Substations that serve buildings. A subway's own traction substation does not.
   const grid = city.assets.substation.map((s, i) => ({ s, i })).filter(({ s }) => !/IRT/.test(s.n));
-  const feeder = B.map((b) => { const [x, z] = b.c; let d = 1e9, f = -1; for (const { s, i } of grid) { const e = Math.hypot(s.x - x, s.z - z); if (e < d) { d = e; f = i; } } return f; });
+  const feeder = B.map((b) => { const [x, z] = b.c; let d = 1e18, f = -1; for (const { s, i } of grid) { const u = s.x - x, v = s.z - z, e = u * u + v * v; if (e < d) { d = e; f = i; } } return f; });
   const segSamples = city.segs.map((s) => {
     const out = [];
     for (let k = 2; k < s.p.length; k += 2) {
@@ -129,11 +129,15 @@ export function routeTo(m, r, bi) {
 
 // ---- anyone's journey, by car or on foot
 const usable = (mode) => mode === 'walk' ? (s) => s.k !== 'motorway' : (s) => s.v > 0 && s.k !== 'pedestrian';
-/** Streets that belong to the largest joined-up network for this way of travelling, so a trip never starts on a stray fragment. */
+/** Streets that belong to the largest joined-up network for this way of travelling, so a trip never starts on a stray fragment. For drivers, streets you can both reach and leave by the one-way signs. */
 function joined(m, mode) {
   const done = (m.joined ||= {}); if (done[mode]) return done[mode]; const { city, adj } = m, ok = usable(mode), N = city.nodes.length, tag = new Int32Array(N).fill(-1); let top = -1, size = 0;
   for (let n = 0; n < N; n++) { if (tag[n] >= 0) continue; const q = [n]; tag[n] = n; for (let k = 0; k < q.length; k++) for (const [v, i] of adj[q[k]]) if (tag[v] < 0 && ok(city.segs[i])) { tag[v] = n; q.push(v); } if (q.length > size) { size = q.length; top = n; } }
-  return done[mode] = (s) => ok(s) && tag[s.a] === top;
+  if (mode === 'walk' || top < 0) return done[mode] = (s) => ok(s) && tag[s.a] === top;
+  const sweep = (hub, back) => { const seen = new Uint8Array(N), q = [hub]; seen[hub] = 1; for (let k = 0; k < q.length; k++) for (const [v, i] of adj[q[k]]) { const s = city.segs[i]; if (!seen[v] && ok(s) && !(s.o && (back ? s.b : s.a) !== q[k])) { seen[v] = 1; q.push(v); } } return seen; };
+  const pool = []; for (let n = 0; n < N; n++) if (tag[n] === top) pool.push(n); let best = null, most = 0;
+  for (let k = 0; k < 12 && most < size / 2; k++) { const hub = pool[Math.floor((k + 0.5) / 12 * pool.length)], f = sweep(hub, false), b = sweep(hub, true); let c = 0; for (let n = 0; n < N; n++) { f[n] &= b[n]; c += f[n]; } if (c > most) { most = c; best = f; } }
+  return done[mode] = (s) => ok(s) && best[s.a] === 1 && best[s.b] === 1;
 }
 /** Seconds from a point to every junction. Drivers obey one-way streets; nobody uses a blocked street. */
 export function travel(m, x, z, mode, blocked = new Set()) {
